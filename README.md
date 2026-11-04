@@ -20,6 +20,8 @@ SW_Guided_Reader 是一款面向个人学习的 Windows 桌面 PDF 引导阅读�
 - **升级**：下载 `SW_Guided_Reader-<版本>-更新包.zip`，解压后双击「安装更新.cmd」，自动完成关闭程序、覆盖升级与重新启动；数据目录 `<安装目录>\Reader` 在升级与卸载时均保留。
 - **静默安装 / 升级**：安装包支持 `/S`（静默）与 `/UPDATE /S`（原地静默升级）。
 
+> GitHub Release 上的资产名会被规整为 ASCII（GitHub 会静默剥离中文），因此下载页显示为 `SW_Guided_Reader-<版本>.exe` 与 `SW_Guided_Reader-<版本>-Update.zip`，下载后即为上文的安装包与更新包。
+
 ## 系统架构
 
 ```
