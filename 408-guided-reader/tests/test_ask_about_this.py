@@ -2672,3 +2672,143 @@ def test_retry_child_duplicate_and_close_cannot_resurrect(assistant_fixture):
     assert isinstance(outcome[0],AssistantStateError) and outcome[0].code == 'REQUEST_CANCELLED'
     assert assistant.state(sid)['roots'][0]['nodes'] == []
     with pytest.raises(LookupError): assistant.retry_child(sid,rid,nid)
+
+
+# ---------------------------------------------------------------------------
+# 自由提问（FREE_CHAT）：不选文字也能直接对话 AI / skill
+# ---------------------------------------------------------------------------
+
+
+def test_free_chat_context_uses_page_text_without_any_selection(assistant_fixture):
+    contexts = assistant_fixture["contexts"]
+    revision_id = assistant_fixture["revision_id"]
+
+    context = contexts.build_free(revision_id, 3, question="总线的分类有哪些？")
+
+    assert context["source_kind"] == "FREE_CHAT"
+    assert context["selected_text"] == "总线的分类有哪些？"
+    assert context["page_text_ready"] is True
+    # 本页正文只作参考语境，不截成"选区"
+    assert "总线事务由地址、数据和控制阶段组成" in context["same_page_ocr_context"]
+    assert len(context["same_page_ocr_context"]) <= 1600
+    assert context["scope"].section_title == "6.2.1 总线事务"
+    assert context["printed_page_label"] == "291"
+
+
+def test_free_chat_never_waits_for_unprepared_pages(assistant_fixture):
+    """第 4 页没准备过，自由提问也必须立刻可用，不能抛也不会去跑 OCR。"""
+    contexts = assistant_fixture["contexts"]
+    revision_id = assistant_fixture["revision_id"]
+
+    context = contexts.build_free(revision_id, 4, question="这一页在讲什么？")
+
+    assert context["page_text_ready"] is False
+    assert context["same_page_ocr_context"] == ""
+    assert context["source_anchor"]["kind"] == "FREE_CHAT"
+    # 什么都没准备时仍要有一个可用的 foundation_version 占位，供 SelectionSource 使用
+    assert int(context["foundation_version"]) >= 1
+
+
+def test_free_chat_prompt_has_no_selection_focus_block(assistant_fixture):
+    adapter = MockAdapter(["自由答一"])
+    assistant = AssistantService(assistant_fixture["contexts"], runtime(adapter))
+    revision_id = assistant_fixture["revision_id"]
+
+    state = assistant.ask_free(
+        "reader-session-free", revision_id, 3, question="帮我梳理总线事务的步骤"
+    )
+    current = state["current"]
+
+    assert current["label"] == "帮我梳理总线事务的步骤"
+    assert current["turns"][0]["question"] == "帮我梳理总线事务的步骤"
+    assert state["roots"][0]["created_from"]["kind"] == "FREE_CHAT"
+
+    body = adapter.calls[0]["body"]
+    system = body["messages"][0]["content"]
+    user = body["messages"][-1]["content"]
+    # 自由模式不能套"用户所选就是唯一解释对象"的边界，否则模型会去解释页码
+    assert "唯一需要解释的对象" not in system
+    assert "不要先反问" in system
+    assert user.startswith("【用户问题】")
+    assert "【当前解释焦点（用户所选）】" not in user
+    assert "帮我梳理总线事务的步骤" in user
+    assert "总线事务由地址、数据和控制阶段组成" in user
+
+
+def test_free_chat_retrieval_query_is_the_question_itself(assistant_fixture, monkeypatch):
+    """查询词不能是「问题 + 问题」，否则检索打分被重复串污染。"""
+    adapter = MockAdapter(["答"])
+    assistant = AssistantService(assistant_fixture["contexts"], runtime(adapter))
+    seen = []
+
+    def fake_retrieve(query):
+        seen.append(query)
+        return "", [], [], "none"
+
+    monkeypatch.setattr(assistant, "_retrieve", fake_retrieve)
+    assistant.ask_free(
+        "reader-session-free-q", assistant_fixture["revision_id"], 3, question="同步总线"
+    )
+    assert seen == ["同步总线"]
+
+
+def test_free_chat_keeps_skill_prompt_with_free_boundary(assistant_fixture, tmp_path):
+    from reader_service.skills.registry import SkillRecord
+
+    skill_md = tmp_path / "SKILL.md"
+    skill_md.write_text("---\nname: s\n---\n按「三步走」组织答案。", encoding="utf-8")
+    record = SkillRecord(
+        name="free-skill",
+        display_name="自由技能",
+        description="",
+        body="按「三步走」组织答案。",
+        references_dir=None,
+    )
+    adapter = MockAdapter(["按三步走"])
+    assistant = AssistantService(assistant_fixture["contexts"], runtime(adapter))
+    assistant.ask_free(
+        "reader-session-free-skill", assistant_fixture["revision_id"], 3,
+        question="整理一下", skill_record=record,
+    )
+    system = adapter.calls[0]["body"]["messages"][0]["content"]
+    assert "按「三步走」组织答案。" in system
+    assert "【用户问题】块就是唯一需要回应的对象" in system
+
+
+def test_free_chat_follow_up_stays_in_free_mode(assistant_fixture):
+    adapter = MockAdapter(["首答", "追问答"])
+    assistant = AssistantService(assistant_fixture["contexts"], runtime(adapter))
+    revision_id = assistant_fixture["revision_id"]
+    state = assistant.ask_free("reader-session-free-f", revision_id, 3, question="先讲讲总线")
+    root = state["roots"][0]
+
+    assistant.follow_up(
+        "reader-session-free-f", root["root_id"], node_id=None, question="再细一点"
+    )
+    follow_system = adapter.calls[1]["body"]["messages"][0]["content"]
+    assert "不要先反问" in follow_system
+    assert "唯一需要解释的对象" not in follow_system
+
+
+def test_free_chat_answer_cannot_be_saved_as_textbook_note(assistant_fixture):
+    adapter = MockAdapter(["自由答"])
+    assistant = AssistantService(assistant_fixture["contexts"], runtime(adapter))
+    revision_id = assistant_fixture["revision_id"]
+    state = assistant.ask_free("reader-session-free-n", revision_id, 3, question="随便问问")
+    root = state["roots"][0]
+
+    with pytest.raises(AssistantStateError) as excinfo:
+        assistant.completed_turn_projection(
+            "reader-session-free-n", root["root_id"], root["turns"][0]["turn_id"]
+        )
+    assert excinfo.value.code == "NON_PDF_NOTE_SOURCE_UNAVAILABLE"
+
+
+def test_free_chat_rejects_empty_question(assistant_fixture):
+    assistant = AssistantService(
+        assistant_fixture["contexts"], runtime(MockAdapter(["x"]))
+    )
+    with pytest.raises(ValueError):
+        assistant.ask_free("reader-session-free-e", assistant_fixture["revision_id"], 3,
+                           question="   ")
+

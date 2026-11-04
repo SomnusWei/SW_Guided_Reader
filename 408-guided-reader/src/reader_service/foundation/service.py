@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import threading
 import unicodedata
+from dataclasses import replace
 from functools import lru_cache
 from contextlib import closing
 from pathlib import Path
@@ -12,10 +13,12 @@ from reader_service.library import LibraryService
 from reader_service.pdf_limits import validate_render_size
 from reader_service.visual_region import PDFIUM_RENDER_LOCK
 
-from .contracts import OcrEngine, PagePreparationError
+from .contracts import DetectedLine, OcrEngine, PagePreparationError
 from .embedded import probe_embedded_text
 from .geometry import reading_order
+from .ocr_correction import CorrectionConfig, OcrCorrector
 from .repository import FoundationRepository
+from .running_heads import RunningHeadConfig, RunningHeadFilter
 
 
 class FoundationService:
@@ -25,12 +28,17 @@ class FoundationService:
         repository: FoundationRepository,
         engine_factory: Callable[[], OcrEngine],
         render_dpi: int = 200,
+        running_heads: RunningHeadFilter | None = None,
+        corrector: OcrCorrector | None = None,
     ):
         self.library = library
         self.repository = repository
         self.engine_factory = engine_factory
         self.render_dpi = render_dpi
-        self._local = threading.local()
+        self.running_heads = running_heads or RunningHeadFilter(RunningHeadConfig.from_environment())
+        self.corrector = corrector or OcrCorrector(config=CorrectionConfig.from_environment())
+        self._engine_lock = threading.Lock()
+        self._shared_engine: OcrEngine | None = None
         # PDFium has process-wide mutable state; OCR may run on two workers,
         # but page opening, text probing, and rendering must be serialized.
         self._pdfium_lock = PDFIUM_RENDER_LOCK
@@ -283,6 +291,10 @@ class FoundationService:
             route, profile, lines = self._extract(
                 self.library.pdf_path(revision_id), page_index
             )
+            # 页眉/页脚必须在发布前剔掉：留在库里会让每段检索结果都沾上
+            # 书名页码，还会把段落切开。判定靠跨页重复，见 running_heads。
+            lines = self.running_heads.filter_page(revision_id, page_index, lines)
+            lines = self._apply_corrections(lines)
             self.repository.publish_page(
                 revision_id,
                 page_index,
@@ -298,6 +310,19 @@ class FoundationService:
         except Exception:
             self.repository.fail_page(revision_id, page_index, "PAGE_PREPARE_FAILED")
             return "FAILED"
+
+    def _apply_corrections(self, lines):
+        """按语料 bigram 修 OCR 形近字。字格按字符位置算，改字不改字数，
+        所以 cells 继续有效，不需要重算。"""
+        if not self.corrector.enabled:
+            return lines
+        corrected = []
+        for line in lines:
+            text, fixes = self.corrector.correct(line.text)
+            if fixes:
+                line = replace(line, text=text)
+            corrected.append(line)
+        return corrected
 
     def repair_empty_ocr_pages(
         self, revision_id: str, page_start: int, page_end: int
@@ -377,11 +402,20 @@ class FoundationService:
             return True
 
     def _engine(self) -> OcrEngine:
-        engine = getattr(self._local, "engine", None)
-        if engine is None:
-            engine = self.engine_factory()
-            self._local.engine = engine
-        return engine
+        """进程内只保留一个引擎实例。
+
+        曾经是 thread-local（每个准备 worker 各造一个），在 Umi-OCR 走 HTTP 时
+        无所谓；换成内置引擎后，一个实例就是一整个常驻子进程（实测 381MB），
+        两个 worker 等于白吃 762MB，而引擎内部本来就是多线程推理，多开只会
+        抢 CPU。所以改成共享实例——串行化交给引擎自己的锁，两个客户端都是
+        串行实现的。
+        """
+        with self._engine_lock:
+            engine = self._shared_engine
+            if engine is None:
+                engine = self.engine_factory()
+                self._shared_engine = engine
+            return engine
 
     def _validate_render_budget(self, width, height):
         try:

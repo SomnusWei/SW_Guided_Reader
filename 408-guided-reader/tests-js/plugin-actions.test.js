@@ -65,17 +65,24 @@ test('buildPluginContext 输出 §3.2 的结构', () => {
   const context = buildPluginContext({
     action: 'lookup',
     text: '本虚标实',
-    selection: { page: 12, bookId: 'b-1', bookTitle: '中医内科学' },
+    selection: { page: 12, bookId: 'b-1', bookTitle: '中医内科学', revisionId: 'r-1' },
     theme: 'dark',
   });
   assert.deepEqual(context, {
     type: 'lt-plugin-context',
     action: 'lookup',
     text: '本虚标实',
-    selection: { page: 12, bookId: 'b-1', bookTitle: '中医内科学' },
+    selection: {
+      page: 12, bookId: 'b-1', bookTitle: '中医内科学', revisionId: 'r-1',
+    },
     theme: 'dark',
     locale: 'zh-CN',
   });
+});
+
+test('buildPluginContext：没有 revisionId 时补 null，插件据此判断能不能读批注', () => {
+  const context = buildPluginContext({ selection: { bookId: 'b-1' } });
+  assert.equal(context.selection.revisionId, null);
 });
 
 test('buildPluginContext 未知主题回退为 light', () => {

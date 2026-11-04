@@ -1,0 +1,518 @@
+{
+  "pdf": "D:\\system\\Downloads\\《黄帝内经素问》校释 第二版 上册.pdf",
+  "exe": "D:/LearningTools/reader-service/reader-service.exe",
+  "checks": {
+    "kind_is_free_chat": true,
+    "question_recorded_verbatim": true,
+    "answer_not_empty": true,
+    "system_is_free_boundary": true,
+    "system_has_no_selection_focus_rule": true,
+    "user_starts_with_question_block": true,
+    "user_has_no_focus_block": true,
+    "user_mentions_page_locator": true,
+    "follow_up_kept": true,
+    "follow_up_keeps_free_boundary": true,
+    "follow_up_has_no_focus_block": true,
+    "close_resets_state": true
+  },
+  "provider": {
+    "name": "deepseek",
+    "status": {
+      "role": "ASSISTANT",
+      "provider": "deepseek",
+      "display_name": "DeepSeek",
+      "model": "deepseek-flash",
+      "supports_images": true,
+      "endpoint": "https://api.deepseek.com/chat/completions",
+      "configured": true,
+      "configuration_valid": true,
+      "endpoint_valid": true,
+      "model_valid": true,
+      "credential_available": true,
+      "credential_source": "WINDOWS_CREDENTIAL_MANAGER",
+      "credential_reason": null,
+      "cooling": false,
+      "failure_state": "READY",
+      "ai_off_reason": null,
+      "retry_after_seconds": 0,
+      "credential_target": "408-guided-reader-deepseek",
+      "effective_config": {
+        "provider": "deepseek",
+        "model": "deepseek-flash",
+        "endpoint": "https://api.deepseek.com/chat/completions",
+        "intent": {
+          "answer_length": "concise",
+          "reasoning_strength": "balanced"
+        },
+        "request_parameters": {
+          "temperature": 0.2,
+          "max_tokens": 4096,
+          "stream": false,
+          "timeout_seconds": 120.0
+        },
+        "parameter_mapping": {
+          "answer_length": "shared Skill controls concise answer; max_tokens=4096 includes provider reasoning",
+          "reasoning_strength": "omitted (no portable OpenAI-compatible field)"
+        }
+      },
+      "active_provider": "deepseek",
+      "bakeoff_enabled": false,
+      "providers": [
+        {
+          "role": "ASSISTANT",
+          "provider": "deepseek",
+          "display_name": "DeepSeek",
+          "model": "deepseek-flash",
+          "supports_images": true,
+          "endpoint": "https://api.deepseek.com/chat/completions",
+          "configured": true,
+          "configuration_valid": true,
+          "endpoint_valid": true,
+          "model_valid": true,
+          "credential_available": true,
+          "credential_source": "WINDOWS_CREDENTIAL_MANAGER",
+          "credential_reason": null,
+          "cooling": false,
+          "failure_state": "READY",
+          "ai_off_reason": null,
+          "retry_after_seconds": 0,
+          "credential_target": "408-guided-reader-deepseek",
+          "effective_config": {
+            "provider": "deepseek",
+            "model": "deepseek-flash",
+            "endpoint": "https://api.deepseek.com/chat/completions",
+            "intent": {
+              "answer_length": "concise",
+              "reasoning_strength": "balanced"
+            },
+            "request_parameters": {
+              "temperature": 0.2,
+              "max_tokens": 4096,
+              "stream": false,
+              "timeout_seconds": 120.0
+            },
+            "parameter_mapping": {
+              "answer_length": "shared Skill controls concise answer; max_tokens=4096 includes provider reasoning",
+              "reasoning_strength": "omitted (no portable OpenAI-compatible field)"
+            }
+          }
+        },
+        {
+          "role": "ASSISTANT",
+          "provider": "zhipu",
+          "display_name": "智谱 GLM",
+          "model": "GLM-5.3-Flash",
+          "supports_images": true,
+          "endpoint": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+          "configured": false,
+          "configuration_valid": true,
+          "endpoint_valid": true,
+          "model_valid": true,
+          "credential_available": false,
+          "credential_source": "WINDOWS_CREDENTIAL_MANAGER",
+          "credential_reason": "CREDENTIAL_NOT_FOUND",
+          "cooling": false,
+          "failure_state": "AI_OFF",
+          "ai_off_reason": "CREDENTIAL_NOT_FOUND",
+          "retry_after_seconds": 0,
+          "credential_target": "408-guided-reader-zhipu",
+          "effective_config": {
+            "provider": "zhipu",
+            "model": "GLM-5.3-Flash",
+            "endpoint": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+            "intent": {
+              "answer_length": "concise",
+              "reasoning_strength": "balanced"
+            },
+            "request_parameters": {
+              "temperature": 0.2,
+              "max_tokens": 4096,
+              "stream": false,
+              "timeout_seconds": 120.0
+            },
+            "parameter_mapping": {
+              "answer_length": "shared Skill controls concise answer; max_tokens=4096 includes provider reasoning",
+              "reasoning_strength": "omitted (no portable OpenAI-compatible field)"
+            }
+          }
+        },
+        {
+          "role": "ASSISTANT",
+          "provider": "openrouter",
+          "display_name": "OpenRouter",
+          "model": "google/gemini-3.8-flash",
+          "supports_images": false,
+          "endpoint": "https://openrouter.ai/api/v1/chat/completions",
+          "configured": false,
+          "configuration_valid": true,
+          "endpoint_valid": true,
+          "model_valid": true,
+          "credential_available": false,
+          "credential_source": "WINDOWS_CREDENTIAL_MANAGER",
+          "credential_reason": "CREDENTIAL_NOT_FOUND",
+          "cooling": false,
+          "failure_state": "AI_OFF",
+          "ai_off_reason": "CREDENTIAL_NOT_FOUND",
+          "retry_after_seconds": 0,
+          "credential_target": "408-guided-reader-openrouter",
+          "effective_config": {
+            "provider": "openrouter",
+            "model": "google/gemini-3.8-flash",
+            "endpoint": "https://openrouter.ai/api/v1/chat/completions",
+            "intent": {
+              "answer_length": "concise",
+              "reasoning_strength": "balanced"
+            },
+            "request_parameters": {
+              "temperature": 0.2,
+              "max_tokens": 900,
+              "stream": false,
+              "timeout_seconds": 45.0
+            },
+            "parameter_mapping": {
+              "answer_length": "max_tokens=900",
+              "reasoning_strength": "omitted (no portable OpenAI-compatible field)"
+            }
+          }
+        },
+        {
+          "role": "ASSISTANT",
+          "provider": "qwen",
+          "display_name": "通义千问",
+          "model": "qwen-plus",
+          "supports_images": false,
+          "endpoint": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+          "configured": false,
+          "configuration_valid": true,
+          "endpoint_valid": true,
+          "model_valid": true,
+          "credential_available": false,
+          "credential_source": "WINDOWS_CREDENTIAL_MANAGER",
+          "credential_reason": "CREDENTIAL_NOT_FOUND",
+          "cooling": false,
+          "failure_state": "AI_OFF",
+          "ai_off_reason": "CREDENTIAL_NOT_FOUND",
+          "retry_after_seconds": 0,
+          "credential_target": "408-guided-reader-qwen",
+          "effective_config": {
+            "provider": "qwen",
+            "model": "qwen-plus",
+            "endpoint": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+            "intent": {
+              "answer_length": "concise",
+              "reasoning_strength": "balanced"
+            },
+            "request_parameters": {
+              "temperature": 0.2,
+              "max_tokens": 4096,
+              "stream": false,
+              "timeout_seconds": 120.0
+            },
+            "parameter_mapping": {
+              "answer_length": "max_tokens=4096",
+              "reasoning_strength": "omitted (no portable OpenAI-compatible field)"
+            }
+          }
+        },
+        {
+          "role": "ASSISTANT",
+          "provider": "moonshot",
+          "display_name": "Kimi",
+          "model": "moonshot-v1-8k",
+          "supports_images": false,
+          "endpoint": "https://api.moonshot.cn/v1/chat/completions",
+          "configured": false,
+          "configuration_valid": true,
+          "endpoint_valid": true,
+          "model_valid": true,
+          "credential_available": false,
+          "credential_source": "WINDOWS_CREDENTIAL_MANAGER",
+          "credential_reason": "CREDENTIAL_NOT_FOUND",
+          "cooling": false,
+          "failure_state": "AI_OFF",
+          "ai_off_reason": "CREDENTIAL_NOT_FOUND",
+          "retry_after_seconds": 0,
+          "credential_target": "408-guided-reader-moonshot",
+          "effective_config": {
+            "provider": "moonshot",
+            "model": "moonshot-v1-8k",
+            "endpoint": "https://api.moonshot.cn/v1/chat/completions",
+            "intent": {
+              "answer_length": "concise",
+              "reasoning_strength": "balanced"
+            },
+            "request_parameters": {
+              "temperature": 0.2,
+              "max_tokens": 4096,
+              "stream": false,
+              "timeout_seconds": 120.0
+            },
+            "parameter_mapping": {
+              "answer_length": "max_tokens=4096",
+              "reasoning_strength": "omitted (no portable OpenAI-compatible field)"
+            }
+          }
+        },
+        {
+          "role": "ASSISTANT",
+          "provider": "doubao",
+          "display_name": "豆包（火山方舟）",
+          "model": "",
+          "supports_images": false,
+          "endpoint": "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+          "configured": false,
+          "configuration_valid": false,
+          "endpoint_valid": true,
+          "model_valid": false,
+          "credential_available": false,
+          "credential_source": "WINDOWS_CREDENTIAL_MANAGER",
+          "credential_reason": "CREDENTIAL_NOT_FOUND",
+          "cooling": false,
+          "failure_state": "AI_OFF",
+          "ai_off_reason": "INVALID_CONFIGURATION",
+          "retry_after_seconds": 0,
+          "credential_target": "408-guided-reader-doubao",
+          "effective_config": {
+            "provider": "doubao",
+            "model": "",
+            "endpoint": "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+            "intent": {
+              "answer_length": "concise",
+              "reasoning_strength": "balanced"
+            },
+            "request_parameters": {
+              "temperature": 0.2,
+              "max_tokens": 4096,
+              "stream": false,
+              "timeout_seconds": 120.0
+            },
+            "parameter_mapping": {
+              "answer_length": "max_tokens=4096",
+              "reasoning_strength": "omitted (no portable OpenAI-compatible field)"
+            }
+          }
+        },
+        {
+          "role": "ASSISTANT",
+          "provider": "minimax",
+          "display_name": "MiniMax",
+          "model": "abab6.5s-chat",
+          "supports_images": false,
+          "endpoint": "https://api.minimax.chat/v1/text/chatcompletion_v2",
+          "configured": false,
+          "configuration_valid": true,
+          "endpoint_valid": true,
+          "model_valid": true,
+          "credential_available": false,
+          "credential_source": "WINDOWS_CREDENTIAL_MANAGER",
+          "credential_reason": "CREDENTIAL_NOT_FOUND",
+          "cooling": false,
+          "failure_state": "AI_OFF",
+          "ai_off_reason": "CREDENTIAL_NOT_FOUND",
+          "retry_after_seconds": 0,
+          "credential_target": "408-guided-reader-minimax",
+          "effective_config": {
+            "provider": "minimax",
+            "model": "abab6.5s-chat",
+            "endpoint": "https://api.minimax.chat/v1/text/chatcompletion_v2",
+            "intent": {
+              "answer_length": "concise",
+              "reasoning_strength": "balanced"
+            },
+            "request_parameters": {
+              "temperature": 0.2,
+              "max_tokens": 4096,
+              "stream": false,
+              "timeout_seconds": 120.0
+            },
+            "parameter_mapping": {
+              "answer_length": "max_tokens=4096",
+              "reasoning_strength": "omitted (no portable OpenAI-compatible field)"
+            }
+          }
+        },
+        {
+          "role": "ASSISTANT",
+          "provider": "spark",
+          "display_name": "讯飞星火",
+          "model": "generalv3.5",
+          "supports_images": false,
+          "endpoint": "https://spark-api-open.xf-yun.com/v1/chat/completions",
+          "configured": false,
+          "configuration_valid": true,
+          "endpoint_valid": true,
+          "model_valid": true,
+          "credential_available": false,
+          "credential_source": "WINDOWS_CREDENTIAL_MANAGER",
+          "credential_reason": "CREDENTIAL_NOT_FOUND",
+          "cooling": false,
+          "failure_state": "AI_OFF",
+          "ai_off_reason": "CREDENTIAL_NOT_FOUND",
+          "retry_after_seconds": 0,
+          "credential_target": "408-guided-reader-spark",
+          "effective_config": {
+            "provider": "spark",
+            "model": "generalv3.5",
+            "endpoint": "https://spark-api-open.xf-yun.com/v1/chat/completions",
+            "intent": {
+              "answer_length": "concise",
+              "reasoning_strength": "balanced"
+            },
+            "request_parameters": {
+              "temperature": 0.2,
+              "max_tokens": 4096,
+              "stream": false,
+              "timeout_seconds": 120.0
+            },
+            "parameter_mapping": {
+              "answer_length": "max_tokens=4096",
+              "reasoning_strength": "omitted (no portable OpenAI-compatible field)"
+            }
+          }
+        },
+        {
+          "role": "ASSISTANT",
+          "provider": "hunyuan",
+          "display_name": "腾讯混元",
+          "model": "hunyuan-turbo",
+          "supports_images": false,
+          "endpoint": "https://api.hunyuan.cloud.tencent.com/v1/chat/completions",
+          "configured": false,
+          "configuration_valid": true,
+          "endpoint_valid": true,
+          "model_valid": true,
+          "credential_available": false,
+          "credential_source": "WINDOWS_CREDENTIAL_MANAGER",
+          "credential_reason": "CREDENTIAL_NOT_FOUND",
+          "cooling": false,
+          "failure_state": "AI_OFF",
+          "ai_off_reason": "CREDENTIAL_NOT_FOUND",
+          "retry_after_seconds": 0,
+          "credential_target": "408-guided-reader-hunyuan",
+          "effective_config": {
+            "provider": "hunyuan",
+            "model": "hunyuan-turbo",
+            "endpoint": "https://api.hunyuan.cloud.tencent.com/v1/chat/completions",
+            "intent": {
+              "answer_length": "concise",
+              "reasoning_strength": "balanced"
+            },
+            "request_parameters": {
+              "temperature": 0.2,
+              "max_tokens": 4096,
+              "stream": false,
+              "timeout_seconds": 120.0
+            },
+            "parameter_mapping": {
+              "answer_length": "max_tokens=4096",
+              "reasoning_strength": "omitted (no portable OpenAI-compatible field)"
+            }
+          }
+        },
+        {
+          "role": "ASSISTANT",
+          "provider": "siliconflow",
+          "display_name": "硅基流动",
+          "model": "deepseek-ai/DeepSeek-V3",
+          "supports_images": false,
+          "endpoint": "https://api.siliconflow.cn/v1/chat/completions",
+          "configured": false,
+          "configuration_valid": true,
+          "endpoint_valid": true,
+          "model_valid": true,
+          "credential_available": false,
+          "credential_source": "WINDOWS_CREDENTIAL_MANAGER",
+          "credential_reason": "CREDENTIAL_NOT_FOUND",
+          "cooling": false,
+          "failure_state": "AI_OFF",
+          "ai_off_reason": "CREDENTIAL_NOT_FOUND",
+          "retry_after_seconds": 0,
+          "credential_target": "408-guided-reader-siliconflow",
+          "effective_config": {
+            "provider": "siliconflow",
+            "model": "deepseek-ai/DeepSeek-V3",
+            "endpoint": "https://api.siliconflow.cn/v1/chat/completions",
+            "intent": {
+              "answer_length": "concise",
+              "reasoning_strength": "balanced"
+            },
+            "request_parameters": {
+              "temperature": 0.2,
+              "max_tokens": 4096,
+              "stream": false,
+              "timeout_seconds": 120.0
+            },
+            "parameter_mapping": {
+              "answer_length": "max_tokens=4096",
+              "reasoning_strength": "omitted (no portable OpenAI-compatible field)"
+            }
+          }
+        },
+        {
+          "role": "ASSISTANT",
+          "provider": "custom",
+          "display_name": "自定义",
+          "model": "",
+          "supports_images": false,
+          "endpoint": "",
+          "configured": false,
+          "configuration_valid": false,
+          "endpoint_valid": false,
+          "model_valid": false,
+          "credential_available": false,
+          "credential_source": "WINDOWS_CREDENTIAL_MANAGER",
+          "credential_reason": "CREDENTIAL_NOT_FOUND",
+          "cooling": false,
+          "failure_state": "AI_OFF",
+          "ai_off_reason": "INVALID_CONFIGURATION",
+          "retry_after_seconds": 0,
+          "credential_target": "408-guided-reader-custom",
+          "effective_config": {
+            "provider": "custom",
+            "model": "",
+            "endpoint": "",
+            "intent": {
+              "answer_length": "concise",
+              "reasoning_strength": "balanced"
+            },
+            "request_parameters": {
+              "temperature": 0.2,
+              "max_tokens": 4096,
+              "stream": false,
+              "timeout_seconds": 120.0
+            },
+            "parameter_mapping": {
+              "answer_length": "max_tokens=4096",
+              "reasoning_strength": "omitted (no portable OpenAI-compatible field)"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "first_turn": {
+    "answer": "先辨病位，是为了确定邪气与正气交争的场所和病变所属的脏腑经络，从而把后续的病性判断限定在具体范围内；否则，寒热虚实等病性判断就会失去依托，容易泛泛而谈。",
+    "user_message": "【用户问题】\n用一句话说明：读中医经典时，为什么先辨病位再辨病性？不必引用教材。\n\n【教材定位（仅用于定位和消歧，不是被提问的对象）】\n当前 PDF 页码：1\n\n【当前 PDF 页正文】\n（本页文本尚未准备好；本次没有教材语境可用。若问题依赖教材原文，请说明你看不到本页内容。）",
+    "system_head": "你是附着在教材阅读器上的中文学习助手。用简体中文清楚、直接地回答。本轮用户没有圈选文字，【用户问题】块就是唯一需要回应的对象：按用户说的做，该解释就解释，该列要点就列要点，该按技能规定的流程走就按流程走，不要先反问。教材定位、当前页正文和检索片段只作为参考依据，不是被提问的对象。关于教材本身的陈述只能来自本次提供的教材语境；概念解释可以使用可靠的专业或通识知识，但不得把补充知识伪装成教材原文、教材观点或本页已有内容，也不得编造引文或印刷页码。如果提供的教材语境与本问题无关，就直说无关，不要硬凑出处。\n\n# Explanation strategy\n\nMake CURRENT FOCUS — the user's exact selected object or latest question — understood; it is the sole object to explain. Path, prior-turn, locator, and textbook-grounding blocks only disambiguate it.\n\n- Put professional accuracy first. Use reliable domain or general knowledge when it helps, while never presenting added k",
+    "seconds": 1.1
+  },
+  "follow_up": {
+    "turns": [
+      {
+        "turn_id": "df289eee-f404-4e93-a328-f1257cef6db8",
+        "question": "用一句话说明：读中医经典时，为什么先辨病位再辨病性？不必引用教材。",
+        "answer": "先辨病位，是为了确定邪气与正气交争的场所和病变所属的脏腑经络，从而把后续的病性判断限定在具体范围内；否则，寒热虚实等病性判断就会失去依托，容易泛泛而谈。",
+        "retrieval_status": "not_mounted"
+      },
+      {
+        "turn_id": "b94809be-e4cd-4778-a4e2-1013d1d96c30",
+        "question": "再压缩成 15 个字以内。",
+        "answer": "先定病位，病性判断才有依托。",
+        "retrieval_status": "not_mounted"
+      }
+    ],
+    "user_message": "再压缩成 15 个字以内。",
+    "system_head": "你是附着在教材阅读器上的中文学习助手。用简体中文清楚、直接地回答。本轮用户没有圈选文字，【用户问题】块就是唯一需要回应的对象：按用户说的做，该解释就解释，该列要点就列要点，该按技能规定的流程走就按流程走，不要先反问。教材定位、当前页正文和检索片段只作为参考依据，不是被提问的对象。关于教材本身的陈述只能来自本次提供的教材语境；概念解释可以使用可靠的专业或通识知识，但不得把补充知识伪装成教材原文、教材观点或本页已有内容，也不得编造引文或印刷页码。如果提供的教材语境与本问题无关，就直说无关，不要硬凑出处。\n\n# Explanation strategy\n\nMake CURRENT FOCUS — the user's exact selected object or latest question — understood; it is the sole object to explain. P"
+  },
+  "ok": true
+}

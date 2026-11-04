@@ -37,6 +37,7 @@ $CargoPath  = Join-Path $AppDir "src-tauri\Cargo.toml"
 $PkgPath    = Join-Path $AppDir "package.json"
 $PyExe      = Join-Path $ReaderDir ".venv\Scripts\python.exe"
 $BinTarget  = Join-Path $AppDir "src-tauri\binaries\reader-service"
+$InitPath   = Join-Path $ReaderDir "src\reader_service\__init__.py"
 $OutDir     = Join-Path $Root "成品\安装版"
 
 function Write-Step {
@@ -135,10 +136,31 @@ if ($Version -ne "") {
     $pkgText = [regex]::Replace($pkgText, '("version"\s*:\s*")[0-9]+\.[0-9]+\.[0-9]+(")', ('${1}' + $Version + '${2}'))
     [System.IO.File]::WriteAllText($PkgPath, $pkgText, $utf8NoBom)
 
+    # 后端 __version__ 也要跟着走。2.1.0 装机时踩过：只同步了上面三个文件，
+    # 安装包与 Reader.exe 都是 2.1.0，/api/about 还报 2.0.0。
+    if (Test-Path $InitPath) {
+        $initText = Get-Content $InitPath -Raw -Encoding UTF8
+        $initText = [regex]::Replace($initText, '(__version__\s*=\s*")[0-9]+\.[0-9]+\.[0-9]+(")', ('${1}' + $Version + '${2}'))
+        [System.IO.File]::WriteAllText($InitPath, $initText, $utf8NoBom)
+    }
+
     $CurrentVersion = $Version
     Write-Ok ("版本号已更新为 " + $CurrentVersion)
 } else {
     Write-Note ("沿用当前版本号：" + $CurrentVersion)
+    # 沿用模式下同样要对齐后端版本，否则又是一次"外壳新、后端旧"。
+    if (Test-Path $InitPath) {
+        $initText = Get-Content $InitPath -Raw -Encoding UTF8
+        if ($initText -match '__version__\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"') {
+            $initVersion = $Matches[1]
+            if ($initVersion -ne $CurrentVersion) {
+                $initText = [regex]::Replace($initText, '(__version__\s*=\s*")[0-9]+\.[0-9]+\.[0-9]+(")', ('${1}' + $CurrentVersion + '${2}'))
+                $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+                [System.IO.File]::WriteAllText($InitPath, $initText, $utf8NoBom)
+                Write-Note ("后端 __version__ 由 " + $initVersion + " 对齐到 " + $CurrentVersion)
+            }
+        }
+    }
 }
 
 # ---------------------------------------------------------------------------

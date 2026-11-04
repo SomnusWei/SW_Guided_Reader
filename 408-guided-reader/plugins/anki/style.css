@@ -1,0 +1,108 @@
+/* Anki 制卡插件样式。浅/深双主题：默认浅色，data-theme="dark" 覆盖变量
+   （宿主把主题放进 lt-plugin-context 与 query，两边都读）。 */
+
+:root {
+  --bg: #f6f4ef; --panel: #fffdf8; --line: #e2ded4; --ink: #232a27;
+  --muted: #6f6a60; --accent: #8a6d3b; --accent-soft: #f0e6d2;
+  --mark: #cfe3f7; --danger: #a33;
+}
+[data-theme="dark"] {
+  --bg: #171c1a; --panel: #1e2422; --line: #2b3330; --ink: #eee9df;
+  --muted: #a09a8e; --accent: #d6b26a; --accent-soft: #2f2a1f;
+  --mark: #2a4a68; --danger: #e08b8b;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex; flex-direction: column; background: var(--bg); color: var(--ink);
+  font: 13px/1.55 "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  overflow: hidden;
+}
+button, select, input, textarea { font: inherit; color: inherit; }
+button {
+  padding: 4px 10px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 7px; cursor: pointer; white-space: nowrap;
+}
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+[data-theme="dark"] button.primary { color: #1b201e; }
+button.danger { color: var(--danger); border-color: var(--danger); }
+input[type="text"], input[type="search"], select, textarea {
+  background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 4px 8px;
+}
+input:focus, textarea:focus, select:focus { outline: 1px solid var(--accent); }
+kbd {
+  padding: 0 5px; border: 1px solid var(--line); border-bottom-width: 2px;
+  border-radius: 4px; background: var(--panel); font-size: 11px;
+}
+code { background: var(--panel); border-radius: 4px; padding: 0 4px; }
+.muted { color: var(--muted); font-size: 12px; }
+.spacer { flex: 1; }
+
+.view { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.view[hidden] { display: none; }
+
+.bar {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+  background: var(--panel); border-bottom: 1px solid var(--line); flex: none;
+}
+.footer { border-bottom: 0; border-top: 1px solid var(--line); }
+.bar select { max-width: 180px; }
+.bar input[type="search"] { width: 170px; }
+#deck-name { width: 260px; }
+.deck-label { color: var(--muted); font-size: 12px; }
+
+.card-list { flex: 1; overflow: auto; padding: 8px 12px; }
+.card-row {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin-bottom: 6px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+}
+.card-row input[type="checkbox"] { width: 15px; height: 15px; flex: none; }
+.card-body { flex: 1; min-width: 0; cursor: pointer; }
+.card-text {
+  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.card-text mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 2px; }
+.card-meta { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+.card-row button { flex: none; }
+.list-empty { padding: 24px; text-align: center; color: var(--muted); }
+
+.status {
+  margin: 0; padding: 6px 12px; color: var(--muted); font-size: 12px;
+  border-top: 1px solid var(--line); background: var(--panel);
+}
+.status.is-error { color: var(--danger); }
+.status-inline { color: var(--muted); font-size: 12px; }
+.status-inline.is-error { color: var(--danger); }
+
+.editor-main {
+  flex: 1; display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 12px; min-height: 0; overflow: auto;
+}
+#card-text {
+  flex: none; width: 100%; min-height: 96px; resize: vertical;
+  font-size: 14px; line-height: 1.7;
+}
+.cloze-toolbar { display: flex; align-items: center; gap: 6px; flex: none; }
+.cloze-toolbar .group-btn { min-width: 36px; padding: 3px 8px; }
+.cloze-toolbar .group-btn.is-active {
+  background: var(--accent); border-color: var(--accent); color: #fff;
+}
+[data-theme="dark"] .cloze-toolbar .group-btn.is-active { color: #1b201e; }
+.preview {
+  flex: 1; min-height: 72px; overflow: auto; padding: 8px 10px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+}
+.preview .face { margin-bottom: 8px; }
+.preview .face-label { color: var(--muted); font-size: 11px; margin-right: 6px; }
+.preview mark {
+  background: var(--mark); color: inherit; border-radius: 3px; padding: 0 4px;
+  font-weight: 600;
+}
+.preview .blank { color: var(--muted); }
+.meta-row {
+  display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 10px; flex: none;
+}
+.meta-row label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; }
+.meta-row textarea { resize: vertical; min-height: 40px; }

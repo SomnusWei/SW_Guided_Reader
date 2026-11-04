@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 from io import BytesIO
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from reader_service.annotation.pdf_sync import (
     AnnotationSyncConfig,
     PdfAnnotationSync,
     READER_MARKER_PREFIX,
+    SessionBackupPolicy,
 )
 
 from conftest import make_pdf
@@ -597,3 +599,233 @@ def test_markdown_to_plain_text_tolerates_empty():
 
     assert markdown_to_plain_text("") == ""
     assert markdown_to_plain_text(None) == ""
+
+
+# ------------------------------------------------------------- 增量写回 apply_changes
+
+
+def test_incremental_add_update_delete_round_trip(tmp_path):
+    """增量路径：新增只追加、更新原地替换、删除精确移除，全程不碰其他批注。"""
+    pdf_path = make_text_pdf(tmp_path / "book.pdf")
+    sync = PdfAnnotationSync()
+    highlight, textbox = five_annotations()[0], five_annotations()[2]
+
+    # 首次全量写回一条
+    sync.write_annotations(pdf_path, [highlight])
+    assert set(reader_annots(pdf_path)) == {"ann-highlight"}
+
+    # 增量新增：只追加第二条
+    report = sync.apply_changes(pdf_path, upserts=[textbox], deletions=[])
+    assert report.written == 1 and report.removed == 0 and report.skipped == []
+    assert set(reader_annots(pdf_path)) == {"ann-highlight", "ann-textbox"}
+
+    # 增量更新：把高亮挪到第 2 页 → 旧条目被替换而不是重复
+    moved = dict(highlight, pdf_page_index=1)
+    report = sync.apply_changes(pdf_path, upserts=[moved], deletions=[])
+    assert report.removed == 1 and report.written == 1
+    assert len(reader_annots(pdf_path)) == 2
+    reader = PdfReader(str(pdf_path))
+    page1_ids = {
+        str(a.get_object().get("/NM", ""))
+        for a in reader.pages[1].get("/Annots") or []
+    }
+    assert f"{READER_MARKER_PREFIX}ann-highlight" in page1_ids
+
+    # 增量删除
+    report = sync.apply_changes(pdf_path, deletions=["ann-highlight"])
+    assert report.removed == 1 and report.written == 0
+    assert set(reader_annots(pdf_path)) == {"ann-textbox"}
+
+    # 删除不存在的 id：视为已删，不算失败
+    report = sync.apply_changes(pdf_path, deletions=["ann-missing"])
+    assert report.removed == 0 and report.written == 0
+
+
+def test_incremental_keeps_external_annotations_and_cleans_orphan_popups(tmp_path):
+    """增量删除只清自己的条目与孤儿弹窗；第三方注释与其弹窗不受影响。"""
+    pdf_path = make_text_pdf(tmp_path / "book.pdf", pages=1)
+    writer = PdfWriter(clone_from=str(pdf_path))
+    external = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Annot"),
+            NameObject("/Subtype"): NameObject("/Highlight"),
+            NameObject("/Rect"): RectangleObject([10, 10, 40, 40]),
+            NameObject("/NM"): TextStringObject("other-tool-mark-1"),
+        }
+    )
+    writer.add_annotation(page_number=0, annotation=external)
+    with open(pdf_path, "wb") as stream:
+        writer.write(stream)
+    writer.close()
+
+    note = {
+        "id": "ann-note",
+        "kind": "NOTE",
+        "pdf_page_index": 0,
+        "rect": [0.1, 0.2, 0.3, 0.25],
+        "body": "便签",
+        "highlight_style": "YELLOW",
+    }
+    sync = PdfAnnotationSync()
+    sync.write_annotations(pdf_path, [note])
+    assert count_popups(pdf_path) == 1
+
+    # 增量删除：便签与它的弹窗一起消失，外部注释还在
+    sync.apply_changes(pdf_path, deletions=["ann-note"])
+    assert reader_annots(pdf_path) == {}
+    assert count_popups(pdf_path) == 0
+    markers = [
+        str(a.get_object().get("/NM"))
+        for a in PdfReader(str(pdf_path)).pages[0].get("/Annots") or []
+    ]
+    assert "other-tool-mark-1" in markers
+
+    # 增量新增再走一遍：外部注释仍原样保留
+    sync.apply_changes(pdf_path, upserts=[note])
+    assert set(reader_annots(pdf_path)) == {"ann-note"}
+    assert count_popups(pdf_path) == 1
+    markers = [
+        str(a.get_object().get("/NM"))
+        for a in PdfReader(str(pdf_path)).pages[0].get("/Annots") or []
+    ]
+    assert "other-tool-mark-1" in markers
+
+
+def test_incremental_reports_unrenderable_as_skipped(tmp_path):
+    """增量也沿用全量的跳过语义：页码越界/构建失败只进 skipped。"""
+    pdf_path = make_text_pdf(tmp_path / "book.pdf")
+    sync = PdfAnnotationSync()
+    bad = dict(five_annotations()[0], pdf_page_index=99)
+    report = sync.apply_changes(pdf_path, upserts=[bad])
+    assert report.written == 0
+    assert [item["reason"] for item in report.skipped] == ["PAGE_OUT_OF_RANGE"]
+    assert len(reader_annots(pdf_path)) == 0
+
+
+# ------------------------------------------------------------- 备份节奏
+
+
+def test_session_backup_policy_backs_up_once_per_open(tmp_path):
+    """每次打开书后首次写回备份一次；期间重复写回跳过；外部改动触发再备份。"""
+    pdf_path = make_text_pdf(tmp_path / "book.pdf", pages=1)
+    backups = tmp_path / "backups"
+    policy = SessionBackupPolicy(PdfAnnotationSync(), backups)
+
+    assert policy.before_write("rev1", pdf_path) is not None  # 首次写回：备份
+    assert len(list(backups.glob("*.pdf.bak"))) == 1
+    policy.after_write("rev1", pdf_path)
+    assert policy.before_write("rev1", pdf_path) is None      # 未重新打开书：跳过
+
+    policy.on_book_open("rev1")                               # 重新打开书
+    assert policy.before_write("rev1", pdf_path) is not None
+    policy.after_write("rev1", pdf_path)
+    assert policy.before_write("rev1", pdf_path) is None
+
+    # 外部工具改动 PDF（mtime 变化）→ 再备份，保证能回退到写回前
+    stamp = time.time_ns()
+    os.utime(pdf_path, ns=(stamp, stamp))
+    assert policy.before_write("rev1", pdf_path) is not None
+    assert len(list(backups.glob("*.pdf.bak"))) == 3
+
+
+# ------------------------------------------------------------- 防抖合并
+
+
+def test_debouncer_coalesces_rapid_ops_to_last_state():
+    from reader_service.server import AnnotationSyncDebouncer
+
+    runs = []
+    debouncer = AnnotationSyncDebouncer(
+        0.05, lambda revision, ops: runs.append((revision, dict(ops)))
+    )
+    debouncer.submit("rev1", "ann-a", "upsert")
+    debouncer.submit("rev1", "ann-a", "delete")   # 同一批注的后写覆盖先写
+    debouncer.submit("rev1", "ann-b", "upsert")
+    time.sleep(0.3)
+    assert runs == [("rev1", {"ann-a": "delete", "ann-b": "upsert"})]
+
+
+def test_debouncer_flush_runs_pending_work_immediately():
+    from reader_service.server import AnnotationSyncDebouncer
+
+    runs = []
+    debouncer = AnnotationSyncDebouncer(30.0, lambda revision, ops: runs.append(dict(ops)))
+    debouncer.submit("rev1", "ann-a", "upsert")
+    assert debouncer.pending("rev1")
+    debouncer.flush("rev1")
+    assert runs == [{"ann-a": "upsert"}]
+    assert not debouncer.pending("rev1")
+    time.sleep(0.05)
+    assert runs == [{"ann-a": "upsert"}]  # 已 flush，长窗口定时器不再触发
+
+
+# ------------------------------------------------------------- HTTP 自动写回（增量 + 备份节奏）
+
+
+def _wait_for(predicate, timeout: float = 5.0, interval: float = 0.05) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(interval)
+    return predicate()
+
+
+def test_auto_mode_writeback_is_incremental_with_session_backup(service, tmp_path):
+    """auto 模式端到端：增改删只动涉及的批注；备份每次打开书只做一次。"""
+    from test_server_wiring import TOKEN, request_json, running_server
+
+    _book, revision, annotations = prepared_services(service)
+    revision_id = revision["id"]
+    pdf_path = service.pdf_path(revision_id)
+    backups_dir = service.paths.resolve("annotation-backups")
+    selection = {
+        "start": {"line_ordinal": 0, "boundary": 1},
+        "end": {"line_ordinal": 1, "boundary": 2},
+    }
+    config = AnnotationSyncConfig(mode="auto", target="source")
+    with running_server(
+        service, annotations=annotations, annotation_sync=config,
+        pdf_sync=PdfAnnotationSync(),
+    ) as base:
+        status, body = request_json(
+            f"{base}/api/revisions/{revision_id}/annotations", method="POST",
+            payload={"kind": "HIGHLIGHT", "pdf_page_index": 0,
+                     "highlight_style": "YELLOW", **selection},
+        )
+        assert status == 201 and body["pdf_sync"] == "pending"
+        first_id = body["annotation"]["id"]
+        assert _wait_for(lambda: set(reader_annots(pdf_path)) == {first_id})
+
+        # 第二条：只追加
+        status, body2 = request_json(
+            f"{base}/api/revisions/{revision_id}/annotations", method="POST",
+            payload={"kind": "TEXTBOX", "pdf_page_index": 0,
+                     "rect": [0.1, 0.3, 0.5, 0.4], "body": "笔记"},
+        )
+        assert status == 201
+        assert _wait_for(lambda: set(reader_annots(pdf_path)) == {first_id, body2["annotation"]["id"]})
+
+        # 更新：改颜色（原地替换，不重复）
+        status, _ = request_json(
+            f"{base}/api/revisions/{revision_id}/annotations/{first_id}",
+            method="PATCH", payload={"color": "RED"},
+        )
+        assert status == 200
+        assert _wait_for(
+            lambda: reader_annots(pdf_path)[first_id].get("/C") is not None
+            and len(reader_annots(pdf_path)) == 2
+        )
+        assert len(list(backups_dir.glob("*.pdf.bak"))) == 1  # 每次打开书只备份一次
+
+        # 打开书（reading-context）→ 删除 → 备份计数 +1，批注从 PDF 消失
+        status, _ = request_json(
+            f"{base}/api/revisions/{revision_id}/reading-context?page=0&y=0"
+        )
+        assert status == 200
+        status, _ = request_json(
+            f"{base}/api/revisions/{revision_id}/annotations/{first_id}", method="DELETE"
+        )
+        assert status == 204
+        assert _wait_for(lambda: set(reader_annots(pdf_path)) == {body2["annotation"]["id"]})
+        assert len(list(backups_dir.glob("*.pdf.bak"))) == 2

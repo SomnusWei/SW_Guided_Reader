@@ -85,3 +85,43 @@ def test_seed_root_respects_meipass(
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "_MEIPASS", str(meipass), raising=False)
     assert resolve_seed_root() == meipass / "default-skills"
+
+
+def test_backend_version_matches_shell_version() -> None:
+    """后端 `__version__` 必须与外壳 tauri.conf.json 同步。
+
+    2.1.0 装机验收时踩到：安装包与 Reader.exe 都是 2.1.0，`/api/about` 还报 2.0.0
+    （只改了 tauri.conf / package.json / Cargo.toml，漏了 `__init__.py`）。
+    版本号对不上会让"问题反馈"和升级判断都失去依据，用测试钉住。
+    """
+    import json
+
+    from reader_service import __version__
+
+    conf = Path(__file__).resolve().parents[2] / "app" / "src-tauri" / "tauri.conf.json"
+    if not conf.is_file():  # 只取了 408-guided-reader 单目录时跳过
+        pytest.skip("找不到外壳 tauri.conf.json")
+    shell_version = json.loads(conf.read_text(encoding="utf-8"))["version"]
+    assert __version__ == shell_version, (
+        f"后端 __version__={__version__} 与外壳 version={shell_version} 不一致"
+    )
+
+
+def test_backend_version_matches_shell_version() -> None:
+    """后端 `__version__` 必须与外壳 tauri.conf.json 同步。
+
+    2.1.0 装机验收时踩到：安装包与 Reader.exe 都是 2.1.0，`/api/about` 还报 2.0.0
+    （只改了 tauri.conf / package.json / Cargo.toml，漏了 `__init__.py`）。
+    版本号对不上会让"问题反馈"和升级判断都失去依据，用测试钉住。
+    """
+    import json
+
+    from reader_service import __version__
+
+    conf = Path(__file__).resolve().parents[2] / "app" / "src-tauri" / "tauri.conf.json"
+    if not conf.is_file():  # 只取了 408-guided-reader 单目录时跳过
+        pytest.skip("找不到外壳 tauri.conf.json")
+    shell_version = json.loads(conf.read_text(encoding="utf-8"))["version"]
+    assert __version__ == shell_version, (
+        f"后端 __version__={__version__} 与外壳 version={shell_version} 不一致"
+    )

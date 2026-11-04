@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "reading-ruler",
+  "name": "阅读尺",
+  "version": "1.0.0",
+  "description": "阅读 PDF 时在正文上浮一条半透明横尺，用左边滑块上下移动，让视线停在同一条线上。",
+  "author": "local",
+  "entry": "index.html",
+  "icon": "icon.svg",
+  "category": "阅读辅助",
+  "surface": ["overlay", "window"],
+  "window": { "width": 620, "height": 520, "title": "阅读尺", "resizable": true },
+  "overlay": {
+    "entry": "overlay.html",
+    "grab": { "left": 0, "width": 56 },
+    "label": "阅读尺"
+  },
+  "permissions": ["read-own-assets"]
+}

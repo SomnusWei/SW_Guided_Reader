@@ -55,7 +55,10 @@ export function orderPluginActions(actions) {
 }
 
 // Reader → 插件的上下文（方案 §3.2 的 lt-plugin-context）
-export function buildPluginContext({ action, text, selection = {}, theme = "light", locale = "zh-CN" } = {}) {
+// revisionId 是插件读批注/目录的钥匙：没有它，插件只能拿到书名，查不到数据。
+export function buildPluginContext({
+  action, text, selection = {}, theme = "light", locale = "zh-CN",
+} = {}) {
   return {
     type: "lt-plugin-context",
     action: action || null,
@@ -64,6 +67,7 @@ export function buildPluginContext({ action, text, selection = {}, theme = "ligh
       page: Number.isFinite(Number(selection.page)) ? Number(selection.page) : null,
       bookId: selection.bookId || null,
       bookTitle: selection.bookTitle || null,
+      revisionId: selection.revisionId || null,
     },
     theme: theme === "dark" ? "dark" : "light",
     locale: locale || "zh-CN",

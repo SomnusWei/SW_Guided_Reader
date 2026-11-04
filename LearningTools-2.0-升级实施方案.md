@@ -708,9 +708,11 @@ Compress-Archive -Path D:\LearningTools\* -DestinationPath E:\backup\LearningToo
 
 ---
 
-## 13. 2.1 升级内容：教材检索（已立项，2.0 之后做）
+## 13. 2.1 升级内容：教材检索（✅ 已实现并交付 2.1.0）
 
 > 立项时间：2026-10-30。2.0 只交付"资料库挂载"这个状态标记（§6.5），**检索本身不在 2.0 范围内**；本章是 2.1 的实施方案，供 2.0 实施时预埋接口。
+>
+> **状态（2026-10-31）：N0–N4 全部完成，2.1.0 已打包。** 实测数字见 §13.14（含与本方案预估不一致的地方，如实记录）。本章保留原始设计以便追溯"当初为什么这么定"，与实测冲突处以 §13.14 为准。
 
 ### 13.1 一句话目标与验收
 
@@ -761,6 +763,8 @@ Compress-Archive -Path D:\LearningTools\* -DestinationPath E:\backup\LearningToo
 ```
 
 新增模块（全部在 sidecar 内，不依赖用户目录里的脚本）：
+
+> **实施时改名：包名用 `reader_service/textbooks/`，不是 `library/`。** 2.0 已经有 `reader_service/library/`（PDF 书库：导入/封面/元数据），两个 `library` 放在一起看代码会误判。术语也分开：`library` = PDF 书库，`textbooks` = 中医教材 txt 语料。下表保留原始命名，实际路径见 §13.14。
 
 | 文件 | 职责 |
 |---|---|
@@ -949,6 +953,89 @@ Compress-Archive -Path D:\LearningTools\* -DestinationPath E:\backup\LearningToo
 | 5 | 种子版 `SKILL.md` 正文裁到 **≤8000 字**（当前 1.86 万字 / 34.8KB） | 否则 2.1 的检索块必然被裁剪掉（§13.6） |
 | 6 | 安全：**绝不 import / exec 用户数据目录里的 `scripts/*.py`**；`text_utils` 的逻辑抄进 `reader_service/library/extract.py` | 用户目录可写 = 可执行代码注入点 |
 
+### 13.14 实施结果（2.1.0 实测，2026-10-31）
+
+#### 落地路径（与 §13.3 命名不同的地方）
+
+| 计划 | 实际 | 为什么改 |
+|---|---|---|
+| `reader_service/library/*` | **`reader_service/textbooks/*`** | 2.0 已有 `library/`（PDF 书库），两个 library 同名会误判；`textbooks` 专指中医教材 txt 语料 |
+
+最终文件：`textbooks/{extract,chunker,store,retriever,citations,service,__main__}.py` + `textbooks/data/synonyms.json`（约 120 组中医同义词）+ `tests/test_textbooks_{chunker,index,injection}.py` + `_build/{n0_corpus_survey,n2_golden,n4_http_e2e}.py`。
+
+#### 语料普查（N0，全量实测）
+
+| 项 | 计划值（§13.2 抽样推算） | 实测值 |
+|---|---|---|
+| txt 文件 | 724 | **724**（另有 9 个非 txt 跳过） |
+| 字节 | 207MB | **207.1MB** |
+| 字符 | 约 1.11 亿 | **109,569,095** |
+| `<篇名>` 覆盖率 | 未估 | **631/724 = 87%**（其余按空行/卷章标题切） |
+| 编码 | 抽样 39/40 GB18030 | **gb18030 701 / utf-8 23**（含 BOM 与截断多字节，`read_text` 从不抛异常，只回坏字节数） |
+
+#### 精简档构建（N1/N4，真实 HTTP 接口，三种运行时各跑一遍）
+
+| 项 | 计划值（§13.8） | venv 实测 | 冻结产物实测 | 装机后（D:\LearningTools）实测 |
+|---|---|---|---|---|
+| 文件 | 约 60 部 | **35 部**（白名单 36 个篇名命中 35 个文件，缺 1 部） | 同 | 同 |
+| 源体积 / 字符 | ~30MB | 52.1MB / 20,275,550 字符 | 同 | 同 |
+| 片段数 | — | **51,493**（500 字 / 60 重叠） | 同 | 同 |
+| 索引体积 | ~130MB | **262,279,168B = 250.1MB** | 同 | 同 |
+| 构建耗时 | 标准档 < 8 分钟 | **18.8s** | **26.7s** | **24s** |
+
+> **索引体积比预估大近一倍**：`chunks.text` 20.3M 字符 ≈ 61MB，FTS5 bigram 倒排 ≈ 180MB。`detail=none, columnsize=0` 已把倒排压到最小（关掉位置信息与列宽统计），再压只能减少 bigram 数量，那会直接牺牲 2 字词召回——不值得。按 262MB/20.3M 字符线性外推，标准档（109.6M 字符）约 **1.35GB**，比 §13.8 的 0.85GB 预估高；设置页三档提示文案已按实测口径写（精简 ≈280MB），实际值以状态行为准。
+>
+> 冻结产物比 venv 慢 8s，是自带运行时启动 + 索引 IO 的代价，仍在预算内。**关键验证：冻结产物里 `chunks_fts MATCH '中风'` 命中 2,636 段、`'桂枝'` 2,554 段**——PyInstaller 打进去的 `sqlite3.dll` 带 FTS5，`unicode61` + bigram 在装机形态下正常（§13.10 N1 里点名要复验的那条）。
+
+#### 检索质量（N2，golden set 30 问）
+
+| 指标 | 目标 | 实测 |
+|---|---|---|
+| top-3 命中率 | ≥ 80% | **30/30 = 100%** |
+| 延迟 mean / p95 / max | p95 < 300ms | **49ms / 87ms / 88ms** |
+
+调优过程中三个决定性的改动（都写进了代码注释）：
+
+1. **通用词只打分不召回**（`GENERIC_TERMS`：组成/主治/症状/提纲/原文…）。它们命中数万段，参与 FTS 会让 p95 到 363ms；排除后 87ms，排序几乎不变。
+2. **长词用"相邻两 bigram AND"作分支、分支间 OR**。纯 OR 要扫全量 doclist（"桂枝加葛根汤" 200ms），成对 AND 后 36ms 且召回不变。
+3. **`term_ratio` 用最长连续 bigram 段**，不是命中数量——否则"柴胡汤"与"小柴胡汤"分数一样，分不清用户到底在问哪个方。
+
+另外给"XX病"自动追加"X之为病"扩展（提纲条文召回），把首轮 90% 拉到 100%（"补中益气汤"曾因候选池太小漏召，`CANDIDATES_PER_TERM` 40→80 修掉）。
+
+#### 注入与出处（N3）
+
+- 检索块放在**基座提示词之后、用户消息之前**；`AssistantRoot.base_prompt` 存不含检索块的基座，**追问每轮重新检索**（否则第 3 轮还在引用第 1 轮的教材）。
+- 校验只做两件可判定的事：越界 `[n]` 剥离并记 `out_of_range`；"第X条/页"在片段里找不到时记 `unsourced_reference`（只提示不改写）。不做"是否编造"的相似度判定——误报率太高。
+- 出处数据**不带正文**（`as_citation` 无 `text`），正文点开时走 `GET /api/library/chunk/<id>`，避免每个 turn 多背 5×500 字。
+- 前端 chip 的 `textContent` 必须与原文 `[n]` 逐字一致（含方括号）——否则"可见文本一致性"校验失败，用户选一段带引用的回答就存不进笔记。
+- 状态码 9 种透传到前端提示条：`used / none / disabled / not_mounted / not_indexed / building / schema_mismatch / index_broken / search_failed`。
+
+#### 测试与验收
+
+| 层 | 结果 |
+|---|---|
+| pytest | **657 passed / 3 skipped**（新增 `test_textbooks_chunker` 15、`test_textbooks_index` 22、`test_textbooks_injection` 7） |
+| npm test | **231 测试 / 212 过 / 19 失败**（失败的 19 条是 2.0 遗留的 playwright 用例，与本次无关；新增 `citation-render` 10 条全过） |
+| HTTP 端到端 | `_build/n4_http_e2e.py` 两种运行时各跑一遍全过：挂载 → 候选 724/35 → 202 建索引 → 重复点击 409 → 进度轮询 → 索引统计 → 取原文 200 → 不存在 404 → 缺参 400 → 关闭开关 → 清理索引 |
+| 前端真机（Edge 无头） | 新区间：`[n]` 变 chip（文字保留方括号）、越界编号不进 chip、代码块内不 chip、带 chip 的回答仍能摘录成 markdown、出处条点击回调、事件委托有/无 `data-citations` 两条路径、9 种状态文案、设置页三档范围与状态行/重建索引请求体 |
+| 装机（D:\LearningTools） | `Reader.exe` 2.1.0 → sidecar 拉起 → `/api/about` `{"version":"2.1.0","frozen":true}` → 静态资源 200 → 走官方挂载接口登记语料（`PUT /api/skills/yixue-zonghe/library`，解析到 733 文件）→ 候选 724/35、精简 52.1MB → **24s 建成 250.1MB 索引 / 51,493 段 / 35 部** → `MATCH '中风'` 2,636 段 → `/api/library/chunk/7501` 取回《太平惠民和剂局方》· 桂枝汤原文 192 字、`exists=true` |
+
+#### 实测修出的四个 bug（都已加回归测试）
+
+1. **`<目录>` 被当成二级标题"目录"**：所有篇名路径变成 `目录 > 辨太阳病脉证并治上`。改成遇 `<目录>` 生成空标题（视为新大节起点）。
+2. **页眉清理误删药名**：原规则"同文件出现 ≥5 次的短行即页眉"会把本草里反复出现的"甘草"删掉。改成只认页码形态（纯数字/第N页/Page N）。
+3. **出处条整块不显示**：`answer.after(bar)` 在 `answer` 还没 append 进 `article` 时调用，`ChildNode.after()` 对无父节点是**静默 no-op**——界面少了出处条，测试却全"过"。改为按序 `article.append(answer, ...trailing, turnActions)`，并加静态回归断言钉住（禁止 `answer.after(`）。
+4. **装机后 `/api/about` 仍报 2.0.0**：安装包与 `Reader.exe` 都是 2.1.0，但 `reader_service/__init__.py` 的 `__version__` 没跟着升——打包脚本只同步 tauri.conf / package.json / Cargo.toml。已补 `test_backend_version_matches_shell_version`（读外壳 `tauri.conf.json` 与后端 `__version__` 比对），下次漏改会直接红。
+
+#### 装机与首次使用
+
+装机验收时发现本机 `D:\LearningTools\Reader\skills\` 下**没有 `library.json`**——2.0 的引导虽然会问，但这位用户当年跳过了挂载。于是 2.1 的界面会显示"未挂载资料库：先去「SKILL」页挂载 yixue-zonghe 目录"。这是**设计如此**（不替用户决定资源目录），验收时用官方接口 `PUT /api/skills/yixue-zonghe/library` 登记后才建索引。
+
+对应的两点产品判断：
+
+- **不自动挂载、不自动建索引**：挂载是"登记用户磁盘上的目录"，建索引是"占 250MB–1.35GB 磁盘"，两件事都必须用户点头（§13.9 的硬规则）。
+- 但**提示要指路**：未挂载时状态行直接写"去 SKILL 页挂载 yixue-zonghe 目录"，未建索引时回答下方给「去建立索引」按钮（点了跳设置 AI 页）。
+
 ---
 
 ## 14. 修订记录与遗留项
@@ -1013,8 +1100,17 @@ Compress-Archive -Path D:\LearningTools\* -DestinationPath E:\backup\LearningToo
 | **M5 设置重构 + 主题** | ✅ 完成 | `settings_store.py`（`settings.json` 原子写：主题 / 库根目录校验 / 引导标记；不塞 sqlite——首屏要同步读到）+ 10 条单测；`_build/m5_theme.py`：三个 CSS 共 **1139 处**硬编码色 → **569 个** `--t-<hex>` 令牌（`theme.css`），亮色=原值（1.x 观感零回归）、暗色=同色相亮度**保序反相**（`0.06+(1-l)*0.88`，不 clamp，纸—墨色阶在夜间不塌）；**低透明度暗色（阴影/蒙层）不迁移**——否则夜间 `rgba(0,0,0,.28)` 反相成白色光晕；PDF 页面/封面只按 `--page-dim`（0.75/0.9）压暗不反色；`--revert` 整链可回滚（实测回滚 1137 处后 git diff 仅剩语法格式差异，checkout 即净）；防闪：服务端把偏好注进 `<html data-theme-pref>`（`_html()` 直读 settings.json），`<head>` 内联脚本在所有样式表前解析，深色用户一帧白屏都没有；`theme.js`（归一化/解析/镜像/PUT/matchMedia 跟随，显式选择后不再跟随）11 条单测；设置重构为 **6 标签**（通用/插件/SKILL/AI 设置/快捷键/关于）+ ARIA tablist + 方向键导航；新增 `plugins-ui.js`（列表 / 启停 / 装 zip / 卸载 / window 型插件「打开」入口——工具栏在 1024px 下本来就溢出，实测后放弃内联按钮改设设置页入口）；SKILL 面板补：随包徽标 + 体积 + 资料库挂载/取消（含教材目录计数）+ 恢复内置；「关于」页读 `/api/about`；§13.13 钩子 **#3**（主题切换 `pushTheme` 重推 `lt-plugin-context`）落地，六钩子全部完成 | pytest **579 全绿**（569→579，+10 设置存储/路由测试；修复测试假 service 无 `paths` 导致 notes 冒烟崩溃）；npm **184 通过 / 19 失败**（+11 主题单测，失败集仍是基线 19 条）；**真机浏览器冒烟** `tests-e2e/theme-smoke.mjs` **23 项全过**：6 标签渲染无 undefined/NaN、关于页读到版本与目录、点深色后 `<html>` 属性与 localStorage 镜像同步、背景 `rgb(233,230,222)→rgb(46,43,33)` 实测变暗且文字比背景亮（可读性）、刷新后首屏直接深色（无白闪）、插件页 `data-theme=dark` 跟随、SKILL 资料库状态渲染、控制台零报错；截图核对设置 6 标签 / 插件深色 / 阅读页 PDF 只压暗 |
 | **M6 引导 + 打包发布** | ✅ 完成 | 三步引导 `onboarding.js`（只在 `settings.onboarding.done` 非 true 时弹一次；Esc=跳过即完成；「自动检测」扫 4 个已知位置命中即预选；挂载只登记路径进 `library.json`，`Path.resolve(strict=True)` 归一物理路径）；换书库目录（§5.3）：`ManagedPaths.blob_override`，**读永远双根**（外部→默认 blobs，旧书照常）、**写落当前生效目录**，迁移是显式动作且同名跳过不覆盖；版本号 2.0.0 全链同步（tauri.conf / package.json / `__init__.py`）；PyInstaller spec `_include_tree` 打入 `default-skills/`（5MB）与 `plugins/`（161MB dict）；Tauri 资源 → `reader-service/_internal/`；NSIS offlineInstaller WebView2；dailyread-skill 移除（无引用）。**装机验收实测修出 2 个 frozen bug**：① `appbase.py`——`parents[3]` 在 onedir 下解析到 exe 目录而非 `_internal`，随包插件列表为空、种子缺失，改走 `sys._MEIPASS` 候选链；② 升级用户（已有书、无 onboarding 字段）会被弹引导，改为「有书即视为完成」。安装链陷阱实测记录：NSIS 会把 `/D` 之外的记忆目录（`HKCU\SOFTWARE\<厂商>\<产品>` 默认值）无条件恢复为 INSTDIR，且**同名版本重装会静默跳过**——升级必须清记忆键或换版本号；装完后真实路径是 `reader-service\_internal\{default-skills,plugins}` | pytest **588 全绿**（579→587：+6 书库目录、+8 appbase、+1 引导回归、−6 旧用例改写）；npm 187/19（基线不变）；frozen 验收：`/api/about` version=2.0.0+frozen=true、`/api/plugins` 列出 dict+pinyin、种子 yixue-zonghe 落地、静态资源全 200、真机数据（中医内科学）升级后原样保留；**全新装 E 盘验收目录**与**真机升级 D:\LearningTools（1.3.1→2.0.0）**均通过，控制台数据目录含 5 段迁移备份自动生成。产物：`成品/安装版/LearningTools-2.0.0-安装包.exe` **322.8MB** + `LearningTools-2.0.0-更新包.zip` **322.9MB**（全量构建 3m28s–4m29s；API Key 体检通过）。**干净虚拟机装完即用验收**本机无法执行，待用户在干净环境复核。**交付后真机回归（10-31 用户报告）修出第 3 个 bug**：③ WebView2 运行时升级到 156 后，启动器主窗口整页跳转（`tauri.localhost → http://localhost:PORT`）被标记 `Sec-Fetch-Site: cross-site + Dest: document`，遭本地 CSRF 网关拒绝，应用启动整窗显示 `UNTRUSTED_LOCAL_ORIGIN`（1.3.1 同逻辑，纯运行时环境演变触发）；修复为豁免扩展到 `document` 的只读 GET/HEAD（表单 POST 与 `dest=empty` fetch 依旧拦截），+1 回归测试，提交 `d2089ba`；实锤方式：curl 模拟四种请求形态对照 403/200，真机复核 200/200/403/403 全部符合预期 |
 | **交付后真机反馈修复（10-31，7 项）** | ✅ 完成 | 用户真机反馈 7 项，逐项修复并各自提交：① PDF 选取文字看不到选取状态 + ② 下划线/高亮/区域高亮全部不可见——同一根因：M5 令牌化后 `rgb(var(--t-x)/α%)` 中 var 展开为 hex → `rgb(#417ed3 / 20%)` 在 computed-value 阶段整体作废 → 背景回落透明（亮色 100% 下看不出来，暗色+150% 下复现实锤）；改用 `color-mix(in srgb, var(--t-x) α%, transparent)`（Chromium 111+），`_build/m5_theme.py` 新增 `--fix-alpha` 就地改写历史产物，三个 CSS 共修正 102 处，提交 `16d486b`；③ 辞典弹窗左右比例失衡（左 55%）——`#side{flex:0 0 272px}` 被 flex 项 `min-width:auto` 陷阱撑爆（命中行 min-content 535px），加 `min-width:0`，提交 `6289b4b`；④ 移除工具栏「本章知识点 / KP·重试」入口（screens.js `createChapterEntry` 置空实现 + 删 CSS/测试），同 `6289b4b`；⑤ 笔记导出 MD 无效——Tauri/WebView2 不接管 `<a download>`+blob（静默丢弃），桌面外壳（检测 `__TAURI_INTERNALS__`）请求加 `save=1` 由本地服务直写系统「下载」文件夹（重名自动序号）返回 JSON 路径，浏览器保持 blob 锚点，提交 `6e5fc6e`；⑥ 全书批注面板整条内容点击跳转——新增纯函数 `annotationJumpTarget`（rect 上沿优先/quads 取最小 y/无定位落页首）+ 面板整条 item 可点击（含 Tab+Enter 键盘）+ 跳后多轮重试 flash，提交 `ee38e5d`；⑦ 问 AI「所选内容存为批注」Markdown 自动补齐——选区截断导致表格缺表头/围栏未闭合/`**` 反引号 `$$` 失配，新增 `markdown_repair.py` 保守补齐（不增删词语，只补最少语法），挂接 `SavedExplanationService._resolve_excerpt`，注意：首版表格修复存在**索引推进 bug 导致死循环**（插入 2 行后未跳过本块，反复修复同一块内存爆涨），已修复并加回归用例 | pytest 全量**通过 0 失败**（收集 610：+12 markdown_repair、+1 摘录补齐集成、+5 annotationJumpTarget JS 纯函数、+1 e2e fix-panel-jump 三种触发方式全过）；npm 190/19（失败集与基线完全一致）；真机 e2e：暗色+150% 拖选 quad 非透明、菜单弹出、控制台零报错；辞典 980 弹窗 side 恢复 272px |
-| **2.1 教材检索** | ⬜ 未开始（2.0 发版后） | | |
+| **2.1 教材检索** | ✅ 完成（2.1.0 已打包装机） | `reader_service/textbooks/`（extract / chunker / store / retriever / citations / service / `__main__` CLI）+ `textbooks/data/synonyms.json`（120 组中医同义词）；bigram 预切分 + FTS5(`unicode61`, `detail=none`)；500 字 / 60 重叠切片，`<篇名>`/「第X章」锚点切 section，可逆性与 `coverage_gaps` 硬断言；打分 `0.40*base+0.30*exact_ratio+0.15*covered+0.15*bm25`×类目系数；通用词只打分不召回、长词相邻 bigram AND 分支；`build_retrieval_block`/`build_sources`/`validate_answer_citations`（越界剥离 + 无出处条文号提示）；`AssistantService(textbooks=)` 检索块注入 + `base_prompt` 追问重建；server 新增 7 条路由（`GET /api/library/index`、`/candidates`、`/chunk/<id>`；`POST /build`(202/409)、`/cancel`、`/clean`、`/chunk/open`；`PUT /settings`）；`citation-panel.js` + `textbook-ui.js` + `[n]` chip（保留方括号）+ 出处条 + 弹窗看原文 + 9 种状态提示条 + AI 设置页三档范围/建·取消·清理/进度/状态行 | pytest **657 通过 / 3 跳过**（+15 切片、+22 索引、+7 注入与出处、+1 版本一致）；npm **231 测试 212 过 / 19 败**（失败集=基线，新增 10 条出处与设置页用例全过）；**HTTP 端到端两种运行时各一遍全过**（venv 18.8s / 冻结 26.7s 建 slim 索引，51,493 段 / 250.1MB，`MATCH '中风'` 命中 2,636 段）；golden 30 问 top-3 **30/30=100%**，延迟 mean 49ms / p95 87ms；装机 `D:\LearningTools` 实测：`Reader.exe` 2.1.0、sidecar 拉起、静态资源 200、`/api/library/index` 返回真实挂载与候选（724/35） |
 | **交付后真机反馈修复二（10-31，3 项）** | ✅ 完成 | 导出弹窗自选保存位置——用户「下载」文件夹被移走致 save=1 通道报错；新增 `native_dialog.py`（ctypes 调 comdlg32 GetSaveFileNameW，零依赖）弹系统「另存为」，`dialog=1` 选定直写/取消返回 cancelled/环境不支持回落下载文件夹，提交 `3ea47f0`；问AI默认技能随设置勾选——`selected()` 无记忆时回落首个启用的随包技能（不再退内置助手），builtin 判定移除 is_default 混入，`3ea47f0` 同批 + `fb56195`；「所选内容存为笔记」不可用真因——**右键按下会把选区塌陷成光标**，右键点在选区外时工具栏静默不弹（真机库只读验证：AI_SAVED 从无一条 excerpt），修复为 pointerup 暂存有效选区 + contextmenu 暂存恢复 + 右键在选区外锚定选区弹栏，`fb56195`/`aff1086`；附带 PDF 便签注释剥除 markdown 符号（`markdown_to_plain_text`，应用内卡片仍 markdown 渲染） | pytest 全绿（+2 pdf_sync、+5 skill-default JS）；npm 195/19（基线一致）；真机复现→修复→复验闭环（ASK=1 两次真实提问，摘录入库 payload.answer 为修复后 markdown，默认技能=yixue-zonghe）；第 8 次打包重装 D 盘，frozen 静态资源字符串核验三项修复全在、批注跳转 e2e ALL PASS |
 | **交付后真机反馈修复三（10-31，摘录格式）** | ✅ 完成 | 用户反馈：AI 回答片段保存为笔记后成纯文本（整条回答保存是对的）。根因：渲染时源码区间映射只标注可见文本节点，按区间回原文切片时 `**`/`#`/`|` 等结构性标记不在任何文本节点里，摘录天然丢格式。修复为**从渲染 DOM 反向序列化回 markdown**——`assistant-render.js` 新增 `selectionToMarkdown(range, bubble)`（对 `range.cloneContents()` 反向序列化：标题/粗斜删/行内代码/列表/引用/表格/围栏，表格缺表头补空表头），随 `excerpt.markdown` 提交；后端 `saved_explanations` 接受可选 markdown 字段（形状不对静默回落纯文本切片），**span 切片与可见文本的一致性校验保留**（保证摘录确实来自原回答），通过后优先存 markdown 版本；面板列表预览新增 `excerptPreviewText` 剥标记显示纯文本，卡片/笔记面板仍 `renderAssistantAnswer` 完整渲染；PDF 便签写回通道不变（`markdown_to_plain_text`，PDF 便签本身不支持排版）。提交 `44561b7` | pytest 全绿（+1 摘录 markdown 用例）；npm 221 测试 202 过/19 败（失败集=基线，新增 7 用例全过）；e2e 全链路 ALL PASS（真实提问→程序化选区→序列化诊断还原出粗体/引用/完整表格→保存→真机库摘录含 `**`→PDF 页徽章开卡→卡片渲染出 strong/list），验证写入的 2 条测试摘录已按内容签名精确删除；第 9 次打包重装 D 盘 |
 
 | **交付后真机反馈修复四（10-31，回写语义+右键菜单）** | ✅ 完成 | 用户确认回写语义：批注改/删后再回写 PDF **会同步**——`sync_annotations_to_pdf` 取库内全量批注 → `write_annotations` 先删所有 `guided-reader-` 标记注释再逐条重建（全量镜像），删除→消失、修改→同 id 替换、外部注释不动；auto 模式增删改后自动写、manual 需手动「立即写回 PDF」/Ctrl+S；AI 笔记不可编辑只能删了重存。顺带修复验证中发现的真 bug：`/Popup` 弹出窗独立且无 `/NM`，原逻辑只删父注释 → 每轮回写残留一个孤儿空框（实测线性膨胀），`_remove_reader_annotations` 现同步清除父已删/父不在本页的 `/Popup`（第三方弹窗不动，removed 计数语义不变），测试 +2。另按用户截图反馈**禁用 WebView2 原生右键菜单**（`1187ddd`）：`index.html` 在 window 冒泡阶段兜底 `preventDefault`（业务自定义菜单先执行完才轮到兜底，不污染 `defaultPrevented` 信号），输入控件保留系统菜单；启动页经 `构建外壳.py` 同步（注意发布脚本不会自动跑它，需手动重建 `app/dist/index.html`）。e2e：`verify-context-menu.mjs` 两断言 PASS、`diag-excerpt` 全链路复跑 ALL PASS；pytest 全量绿。第 10 次打包重装 D 盘，应用已重启 |
+
+| **项目改名与 GitHub 重建（10-31）** | ✅ 完成 | 项目更名 **SW_Guided_Reader**（顶层目录、Cargo crate、tauri productName、发布脚本、gh_release 全链同步）；启动 exe 改名 **Reader.exe**（NSIS 产物 Reader_2.0.0_x64-setup.exe，开始菜单/托盘同步）；安装目录沿用 D:/LearningTools 保用户数据。清理 1.x 遗留（回滚脚本、启动平台、旧安装包/增量包/便携版）。重写 README.md（纯 2.0 内容：功能/架构/构建/隐私）。GitHub：清空 SomnusWei/SW_Guided_Reader 旧内容与 releases，以全新历史（初始提交 d64d64d）force push，发布 v2.0.0 Release 附安装包与更新包。修复目录改名引发的 .venv editable 失效（spec 加防御断言，杜绝静默产出缺 static 的坏包） |
+| **交付后真机反馈修复五（10-31，右键菜单与另存为焦点）** | ✅ 完成（2.1.1 已打包装机） | ① **问 AI 面板与笔记窗禁用原生右键菜单**：`index.html` 的 window 兜底脚本新增 `NO_NATIVE_MENU = "#assistant-panel, #assistant-region-dialog, #assistant-answer-actions"` 分支，命中即 `preventDefault()` 并 `return`——**判断必须排在“input/textarea 放行”之前**，否则面板里的追问框会被豁免救回来；`notes.html` 是 iframe 独立文档，主页面兜底管不到，需自己注册整页禁用（不做区域豁免）。阅读器里的页码/搜索框仍保留系统菜单。 ② **「另存为」对话框不再躲在主窗口后面**：`native_dialog.py` 原先 `hwndOwner = None`，无主对话框不模态于 Reader 且被盖住；现按父进程 PID 链（`_ancestor_pids`，最多 4 层，带成环保护）用 `EnumWindows` 找到 Reader 的可见顶层窗口（`GetWindow(GW_OWNER)==0` + 可见 + 有标题 + 非 `WS_EX_TOOLWINDOW` + 面积最大，排除 WebView2 的 `com.somnu….siw` 辅助窗）作为 owner，弹窗前用 `AttachThreadInput` 借用前台线程权限 `SetForegroundWindow` 把 owner 拉前台（失败静默）。顺手修 `GetCurrentThreadId` 在 kernel32 不在 user32 的错；`发布安装版.ps1` 补同步 `__init__.py` 的 `__version__`（沿用版本号时也校验对齐） | pytest **668 通过 / 3 跳过**（+10 `tests/test_native_dialog.py`）；npm **234 测试 215 过 / 19 败**（失败集=基线，+3 `tests-js/context-menu.test.js` 静态护栏）；**真机 e2e** `verify-context-menu.mjs` **10 项 ALL PASS**（空白区拦截 / 阅读器输入框放行 / 面板内三处输入框与回答区全拦截 / 笔记窗整页拦截且零报错）；**装机后对话框实测**（`_build/n6_dialog_probe.py` 走 notes 导出真实链路）：`owner = Reader 主窗口 hwnd` 命中、`当前前台=True`、关闭后返回 `{"saved":false,"cancelled":true}` 不落盘；`/api/about` = **2.1.1 / frozen=true** |
+| **2.2 内置 OCR 引擎（10-31）** | ✅ 完成（2.2.0 已打包） | 把「用 OCR 必须先自己装 Umi-OCR」这道门槛拆掉：随包分发 **RapidOCR-json v1.1.0 + PP-OCRv4**（32MB，`ocr-engine/RapidOCR-json/`，spec 的 `_include_tree` 打进 `_internal`）。新增 `foundation/ocr_boxes.py`（两后端共用的 PNG 编码/框归一化/字格均分/脏记录过滤）、`foundation/rapid_ocr.py`（**常驻子进程 + base64 管道**，实测引擎 `image_base64` 与 `image_path` 结果逐字相同，整条链路不落盘；崩溃重启、超时重试一次、协议错误不重试、`atexit` 清理）、`foundation/ocr_backend.py`（`auto/rapid/umi` 选型：`auto` 先查引擎文件齐备 → 再探 Umi-OCR 端口，两边都没有仍返回内置引擎让失败原因落在「文件缺失」而非含糊的 `OCR_UNAVAILABLE`）；`__main__` 的 engine_factory 换成 `build_engine`；`/api/settings/ocr` 与 preparation 状态里的 `ocr` 字段改报选型结果。**关键取舍：`_engine()` 从 thread-local 改成进程共享**——一个内置引擎实例就是 381MB 常驻，2 个准备 worker 等于白吃 762MB，而引擎内部本来多线程推理。**页眉页脚**：`foundation/running_heads.py`——按「同一指纹在页边距带出现在 ≥3 页」判 running header（数字抹成 `#`，页码逐页变、书名不变），不用固定区域切（会切掉顶到 6~8% 的正文首行）；只在发布前剔除、不回溯改库（回溯要动 `foundation_version`，会让已保存的标注锚点全部失效），代价是进程重启后一本书开头 2 页漏网。**形近字校正**：`foundation/ocr_correction.py` + 随包 `data/ocr_bigrams.json`（30,162 条 / 332KB，由 `_build/n11_build_ocr_bigrams.py` 扫 5 万段中医语料只统计「含混淆字」的二字组合）。混淆表**不是手编**：`_build/n10_char_pairs.py` 把 40 页真实扫描件 OCR 与 PDF 文字层做字符级对齐，自动挖出 46 种字对 / 103 次，人工筛 26 对启用、16 对明确禁用（`REJECTED` 带原因）。两套判据：低频错字用倍数（疤→疟、壹→噎），高频常用字用占比（日→曰、人→入、中→忡）——「名日」在语料里就有 1107 次真实出现（用户书库里有大量 OCR 出来的文本同样带这类错字），倍数判据永远不成立。踩坑两条：标点要折叠（语料「曰∶」vs 输出「曰：」）但**不能把「、」并进「，」**（顿号在中医语料里是并列药名专用，并了会压掉 4 处正确修复）；标点那一侧不计分（`中，` 上万次会把「怔中，」基线顶满） | pytest **734 通过 / 3 跳过**（收集 737）（+23 `test_rapid_ocr.py` 用假引擎脚本覆盖 base64 完整性/日志行/101 空页/脏记录过滤/超时重启/崩溃恢复/并发串行/禁用不启进程，+9 `test_ocr_backend.py` 选型，+13 `test_running_heads.py`，+20 `test_ocr_correction.py` 含随包表真实案例回归，+1 共享引擎）；npm **234 / 215 过 19 败**（失败集=1.3.1 基线，未触前端）。**真实书实测**（素问校释）：页眉滤除 24 页 774→751 行、丢 23 行全是页码与书名页眉、**误杀 0 行**；校正 20 页 20,503 字，字符准确率 94.635%→**94.830%**，42 处替换**逐条人工核对全对、误改 0**，`日三服`/`三日而愈`/`出入于`/`人迎脉` 全部保持原样；**HTTP 端到端**（`_build/n13_ocr_e2e.py`，真 sidecar + 真 ONNX）：8 页全 READY、`route=OCR`、`engine=rapid-ocr-json:v4`、正文 5,921 字、页码仅前 2 页残留 2 行（学习期，符合设计） |
+| **2.2.1 自由提问（10-31）** | ✅ 完成（2.2.1 已打包） | 把「问 AI 必须先选中文字」这道门槛拆掉：打开书就能点「问 AI」，面板空闲态直接给输入框，也能选技能（skill）和模型。新增 `SelectionSourceKind.FREE_CHAT`：`context.py` 的 `build_free` 只读**已就绪**的本页正文做有界语境（绝不为提问去排队等 OCR，本页没准备好就退化成纯对话并在提示词里说明）；`provider_free_user_message` 把【用户问题】放首位、教材定位标注「不是被提问的对象」；专属 `FREE_SYSTEM_BOUNDARY`（不再说「第一块就是唯一要解释的对象」，否则模型会去解释页码/节标题）；检索查询词就是问题本身（不重复拼接）。追问沿用既有 follow_up，`root.base_prompt` 保证追问仍在自由边界。前端：`#assistant-free-turn` 表单（技能条 + 多行输入 + 发送 + 不可用提示），`assistant-toggle` 改为「打开书即可见」，`openAssistantPanel` 无草稿时当场渲染空闲态；FREE_CHAT 的回答不提供「保存到笔记」（无 PDF 锚点，前端隐藏 + 后端拒绝双保险）；失败后输入框回原位、问题不丢（先恢复表单再走技能失效启发式，否则 400 会被当成技能问题吞掉恢复逻辑） | pytest **742 通过 / 3 跳过**（+8 `test_ask_about_this.py` free_chat 用例：上下文取本页正文/未准备页不抛不等待/无焦点块/检索查询词不重复/skill 保持自由边界/追问保持边界/不能存笔记/空问题拒绝）；npm **241 / 222 过 19 败**（+7 `tests-js/free-chat.test.js` 静态护栏，失败集仍=1.3.1 基线）；**真实端到端** `_build/n14_free_chat_e2e.py`（真 sidecar + 真 deepseek）：未准备页提问 1.5s 即答、inspection 证实 system 是自由边界、user 以【用户问题】开头、追问保持边界，12 项检查全 PASS；**界面验收** `tests-e2e/free-chat.mjs`（Playwright 离线，拦截 ask 回 500）：入口直接可见/面板即输入框/焦点就位/能选技能/请求体无 start-end/失败后问题保留，14 项全 PASS |
+| **交付后真机反馈修复六（10-31，总览页两个幽灵 UI）** | ✅ 完成（2.2.2 已打包装机） | 用户截图反馈两个问题：① **从书库进总览页顶部凭空出现空的「教材原文」弹窗**——根因是 `.citation-dialog { display:flex }` 覆盖了浏览器 `dialog:not([open]) { display:none }` 的 UA 默认规则，关闭态的 `<dialog>` 保留了 `position:absolute; margin:auto` 的 UA 定位，以 680px 空盒子常驻页面顶部（默认标题恰好叫「教材原文」）；补 `.citation-dialog:not([open]) { display:none }`（styles.css），其余 dialog 均未覆写 display、无同类问题。② **总览页地图区常驻「Not found. 重试」**——M2 删 KP 时后端路由删净了，但 `screens.js` 总览页漏网：`loadMap`/`renderMap` 仍在请求 `/chapters/<id>/knowledge-map` 与 `/learning`（护栏测试 `no-knowledge-map.test.js` 只扫了 index.html 和 app.js）。清理：删 `loadMap`/`renderMap`/`createStructureLifecycle`/`reviewProgressLine`（约 130 行）与 `learning/contextKey/visiblePayload/timer` 状态，总览右侧退化为**纯 outline 小节导航**（章节标题 + 小节「进入教材 ↗」+ section-reading 的「已阅读」徽标，无目录时给「目录尚未就绪」空态）；护栏测试扩展到 screens.js 并加 `createStructureLifecycle` 针；删 KP 遗留测试 `tests-js/overview-lifecycle.test.js` 与 8 个引用已删 API 的 e2e（knowledge-map×3、kp-front-matter、four-master-screens、overview-sections、overview-polish、reader-restoration） | pytest 全绿（742 通过 / 3 跳过，删的都是 JS/e2e 用例，pytest 集不变）；npm **240 / 221 过 19 败**（−1 overview-lifecycle，失败集=基线）；新增 e2e：`citation-dialog-visibility.mjs` 7 项 PASS（关闭态 display:none/零盒子、打开后 flex 布局、关了再关仍隐藏）、`overview-sections-nav.mjs` 8 项 PASS（无 Not found、零 knowledge-map/learning 请求、空态可读、弹窗不可见） |
+| **交付后真机反馈修复七（11-01，书库表格模式改网格）** | ✅ 完成（2.2.3 已打包装机） | 用户要求表格模式改成一行 6 列封面网格：`renderTable` 重写为 `book-grid` 网格卡片——`book-grid-cover` 封面（宽随列、100/144 比例）在上，文件名按钮 `book-grid-title`（2 行截断、hover 下划线）在封面下方，**点击文件名即打开教材**，下方附页数小字；`···` 菜单悬浮在卡片右上角（hover/focus 显示）。CSS：`.book-grid` 6 列 grid（≤1180px 4 列、≤860px 3 列），删除旧表格样式与 `readStamp`/`book-thumb` 死代码。新增 e2e `library-grid-view.mjs`：6 列、封面+文件名结构、文件名为按钮且位于封面下、点击后总览页出现、刷新后视图记忆保持，8 项 PASS | pytest 全绿（742 通过 / 3 跳过，本轮未动 Python）；npm 240 项 / 221 过 19 败（失败集=1.3.1 基线）；截图目检封面/文件名布局正常 |
+| **交付后真机反馈修复八（11-01，默认网格 + 视图持久化）** | ✅ 完成（2.2.4 已打包装机） | 用户要求：① 书库默认用表格（封面网格）模式；② 切换后要本地持久化。发现关键坑：**sidecar 每次启动端口随机**（`free_port()`），origin 一变 WebView2 的 localStorage 就失效——原来只靠 localStorage 的视图记忆跨次启动其实会丢。改为**服务端为真相**：`settings_store` 增 `library.view`（`grid`\|`list`，默认 `grid`），`server._html` 首屏注入 `<html data-library-view="...">`（与 `data-theme` 注入同一处），`POST`→`PUT /api/settings/appearance` 同时接受 `library_view`（GET 也回吐）；前端 `readLibraryView` 优先级 = 注入值 > localStorage > 默认网格，切换时写 dataset + localStorage + 服务端。文件名居中：`.book-grid-cell` 加 `align-items:center`、`book-grid-title` 改 `text-align:center`；切换按钮顺序改为「表格 \| 列表」让默认项在左 | pytest 全绿（743 通过 / 3 跳过，+1 `test_settings_store.py`：默认 grid、落盘、非法值拒绝、换书库目录不冲掉视图偏好；HTTP 用例补 library_view 断言）；npm 240 / 221 过 19 败（=基线）；e2e `library-grid-view.mjs` 15 项 PASS——默认网格、注入值、6 列、封面+居中文件名、切列表写服务端、**杀掉服务换端口重启后仍是列表**、再切回网格重启仍是网格、点文件名打开 |
+| **2.2.5 插件「阅读尺」（11-01）** | ✅ 完成（2.2.5 已打包装机） | 新插件 surface 类型 **overlay**（浮层）：插件页以透明 iframe 铺在 #viewer 上，iframe `pointer-events:none`（不挡选字/划线/翻页），只有 manifest `overlay.grab` 声明的左侧竖直窄条由宿主接住指针（setPointerCapture），把 y 坐标 postMessage 转发给插件页——保住「插件页拿不到 token」的安全边界又让浮层可拖。registry：SURFACES +overlay，校验 overlay.entry/grab（left 0–240、width 16–240）/label/defaultOn，`overlay` 段自动补 overlay surface，`overlay_url` 出 JSON。宿主 `plugin-overlay.js`：跟随 viewer 盒子（ResizeObserver+MutationObserver+scroll）、主题变化推送、更多菜单/工具栏「收起阅读尺」开关（marks-toggle 样式，会话内生效；彻底停用走 设置→插件）。插件本体 `plugins/reading-ruler/`：46px 半透明琥珀色带（深色主题转蓝）+ 左滑轨滑块，「指到哪拖到哪」，位置按比例自适应窗口变化；index.html 说明页。修过的坑：iframe 初始 0 高时 `state.height` 回退 1，resize 一来比例放大 20+ 倍把尺顶到底——比例计算改为 `state.height > BAND` 才有效 | pytest 全绿（750 通过 / 3 跳过，+7 overlay 注册表用例）；npm **243 / 224 过 19 败**（+3 reading-ruler 护栏：清单/浮层页/宿主 pointer-events 约定）；e2e `reading-ruler.mjs` 15 项 PASS（对齐 viewer、iframe 不吃指针、拖动条拖到哪跟到哪、双向拖、开关收起/恢复、退书库隐藏、首屏偶发 fetch 失败自动重载重试）；截图目检尺带不挡字 |

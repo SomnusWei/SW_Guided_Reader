@@ -24,6 +24,7 @@ from .context import (
     provider_user_message,
 )
 from .skill import build_system_prompt, load_explanation_skill
+from reader_service.textbooks.citations import build_retrieval_block, build_sources, validate_answer_citations
 
 
 MAX_QUESTION_CHARS = 500
@@ -32,6 +33,7 @@ MAX_HISTORY_TURNS = 6
 MAX_HISTORY_CHARS = 8_000
 MAX_CONTINUATION_CHARS = 16_000
 MAX_DEPTH = 5
+RETRIEVAL_TOP_K = 5
 StreamEmitter = Callable[[dict], None]
 SYSTEM_BOUNDARY = (
     "你是附着在原始教材页面上的临时中文讲解助手。用简体中文清楚、直接地回答。"
@@ -42,6 +44,18 @@ SYSTEM_BOUNDARY = (
     "但不得把补充知识伪装成教材原文、教材观点或本页已有内容，也不得编造引文或印刷页码。"
 )
 SYSTEM_MESSAGE = SYSTEM_BOUNDARY + "\n\n" + load_explanation_skill()
+# 自由提问没有选区，所以不能用「第一块就是唯一要解释的对象」这套边界：
+# 少了那句约束，模型会把【教材定位】里的页码/节标题当成被问的东西。
+FREE_SYSTEM_BOUNDARY = (
+    "你是附着在教材阅读器上的中文学习助手。用简体中文清楚、直接地回答。"
+    "本轮用户没有圈选文字，【用户问题】块就是唯一需要回应的对象：按用户说的做，"
+    "该解释就解释，该列要点就列要点，该按技能规定的流程走就按流程走，不要先反问。"
+    "教材定位、当前页正文和检索片段只作为参考依据，不是被提问的对象。"
+    "关于教材本身的陈述只能来自本次提供的教材语境；概念解释可以使用可靠的专业或通识知识，"
+    "但不得把补充知识伪装成教材原文、教材观点或本页已有内容，也不得编造引文或印刷页码。"
+    "如果提供的教材语境与本问题无关，就直说无关，不要硬凑出处。"
+)
+FREE_SYSTEM_MESSAGE = FREE_SYSTEM_BOUNDARY + "\n\n" + load_explanation_skill()
 
 
 class SelectionSourceKind(str, Enum):
@@ -52,6 +66,8 @@ class SelectionSourceKind(str, Enum):
     MASTER_ANSWER = "MASTER_ANSWER"
     ASSISTANT_ANSWER = "ASSISTANT_ANSWER"
     READER_VISIBLE = "READER_VISIBLE"
+    # 无选区的自由提问：直接对话 AI / skill。
+    FREE_CHAT = "FREE_CHAT"
 
 
 class AssistantStateError(Exception):
@@ -97,13 +113,25 @@ class Turn:
     question: str
     answer: str
     provider_user_content: str
+    # 2.1 教材检索：本轮回答引用的本地教材片段（编号与回答里的 [n] 一一对应）
+    citations: list[dict] = field(default_factory=list)
+    citation_warnings: list[dict] = field(default_factory=list)
+    # used / none / disabled / not_mounted / not_indexed / building / schema_mismatch
+    retrieval_status: str = ""
 
     def public(self) -> dict:
-        return {
+        payload = {
             "turn_id": self.turn_id,
             "question": self.question,
             "answer": self.answer,
         }
+        if self.citations:
+            payload["citations"] = copy.deepcopy(self.citations)
+        if self.citation_warnings:
+            payload["citation_warnings"] = copy.deepcopy(self.citation_warnings)
+        if self.retrieval_status:
+            payload["retrieval_status"] = self.retrieval_status
+        return payload
 
 
 @dataclass(slots=True)
@@ -147,6 +175,9 @@ class AssistantRoot:
     image_data_url: str | None = field(default=None, repr=False)
     # Only set when the ask request selected another installed skill.
     system_prompt: str | None = field(default=None, repr=False)
+    # 2.1：不含检索块的基座提示词。follow_up 每轮重新检索后基于它重建，
+    # 所以追问也能拿到新的教材片段（否则用户追问"它的禁忌呢"就断粮）。
+    base_prompt: str | None = field(default=None, repr=False)
 
     @property
     def label(self) -> str:
@@ -284,12 +315,45 @@ class _ReaderSessionSlot:
 class AssistantService:
     """Memory-only, per-reader-session Assistant Root/Node workspaces."""
 
-    def __init__(self, contexts: AssistantContextBuilder, runtime: AgentRuntime, history=None):
+    def __init__(self, contexts: AssistantContextBuilder, runtime: AgentRuntime, history=None,
+                 textbooks=None):
         self.contexts = contexts
         self.runtime = runtime
         self.history = history
+        # reader_service.textbooks.TextbookService（2.1）；未挂载/未建索引时 search 返回空
+        self.textbooks = textbooks
         self._sessions: dict[str, _ReaderSessionSlot] = {}
         self._state_lock = threading.Lock()
+
+    # ---------------- 教材检索（2.1） ----------------
+
+    @staticmethod
+    def _apply_citations(answer: str, citations: list[dict], hits: list) -> tuple[str, list[dict]]:
+        """校验回答里的 [n]：越界编号剥离，条文号无出处只提示（不改写回答）。"""
+        if not citations:
+            return answer, []
+        result = validate_answer_citations(answer, len(citations), hits)
+        return result["answer"], result["warnings"]
+
+    def _retrieve(self, query: str) -> tuple[str, list[dict], list, str]:
+        """返回 (检索块, 出处列表, 命中, 状态码)。任何异常都退化为"不注入"。"""
+        if self.textbooks is None:
+            return "", [], [], "disabled"
+        clean = (query or "").strip()
+        if len(clean) < 2:
+            return "", [], [], "none"
+        try:
+            hits, reason = self.textbooks.search(clean[:300], top_k=RETRIEVAL_TOP_K)
+        except Exception:
+            return "", [], [], "error"
+        if reason:
+            return "", [], [], reason
+        if not hits:
+            return "", [], [], "none"
+        block = build_retrieval_block(hits)
+        if not block:
+            return "", [], [], "none"
+        return block, build_sources(hits), hits, "used"
 
     def _persist(self, root: AssistantRoot) -> None:
         """Archive the conversation after a completed turn (best effort)."""
@@ -374,6 +438,22 @@ class AssistantService:
             skill_record,
         )
 
+    def ask_free(self, reader_session_id, revision_id, page_index, *, question, provider=None,
+                 stream=None, continuation=None, skill_record=None):
+        """没有选区时的自由提问：直接对话 AI 或所选 skill。
+
+        上下文只取**已经存在**的本页文本，绝不为了提问去排队等 OCR——用户想
+        立刻问一句，不该被页面准备状态卡住；本页没准备好就退化成纯对话。
+        """
+        clean_question = self._validate_question(question)
+        context = lambda: self.contexts.build_free(  # noqa: E731
+            revision_id, page_index, question=clean_question
+        )
+        return self._ask_context(
+            reader_session_id, revision_id, page_index, context,
+            SelectionSourceKind.FREE_CHAT, provider, stream, continuation, skill_record,
+        )
+
     def _ask_context(self, reader_session_id, revision_id, page_index, context, kind, provider,
                      stream=None, continuation=None, skill_record=None, question=None):
         session_id = self._validate_session_id(reader_session_id)
@@ -383,9 +463,23 @@ class AssistantService:
         context = context() if callable(context) else context
         clean_question = ("" if question is None else self._validate_question(question)) or None
         selected_provider, selected_model = self._provider_identity(provider)
+        free_chat = kind is SelectionSourceKind.FREE_CHAT
+        boundary = FREE_SYSTEM_BOUNDARY if free_chat else SYSTEM_BOUNDARY
+        base_prompt = (
+            (FREE_SYSTEM_MESSAGE if free_chat else SYSTEM_MESSAGE) if skill_record is None
+            else build_system_prompt(boundary, skill_record)
+        )
+        # 2.1：检索块放在基座提示词之后、用户消息之前（长上下文里召回率最高的位置）。
+        # 查询词 = 选区文字 + 补充提问，两者都可能是"用户真正在问的东西"。
+        # 自由提问没有选区，selected_text 本身就是问题，别再拼一遍。
+        retrieval_query = (
+            context.get("selected_text") or ""
+        ) if free_chat else " ".join(
+            part for part in (context.get("selected_text") or "", clean_question or "") if part
+        )
+        retrieval_block, citations, retrieval_hits, retrieval_status = self._retrieve(retrieval_query)
         system_prompt = (
-            SYSTEM_MESSAGE if skill_record is None
-            else build_system_prompt(SYSTEM_BOUNDARY, skill_record)
+            f"{base_prompt}\n\n{retrieval_block}" if retrieval_block else base_prompt
         )
         turn_id = str(uuid4())
         user_content = provider_user_message(context, clean_question)
@@ -403,6 +497,7 @@ class AssistantService:
             image_data_url=context.get("image_data_url"),
         )
         answer = self._join_continuation(partial_answer, answer)
+        answer, warnings = self._apply_citations(answer, citations, retrieval_hits)
         root_id = str(uuid4())
         source = SelectionSource(
             kind,
@@ -415,7 +510,10 @@ class AssistantService:
             copy.deepcopy(context.get("visual_region")),
         )
         turn_question = context.get("visual_question", context["selected_text"])
-        if clean_question and "visual_question" not in context:
+        if free_chat:
+            # 自由提问的 selected_text 就是问题本身，不能套「补充提问」模板。
+            turn_question = context["selected_text"]
+        elif clean_question and "visual_question" not in context:
             turn_question = f"{context['selected_text']}\n\n补充提问：{clean_question}"
         root = AssistantRoot(
             root_id,
@@ -426,9 +524,12 @@ class AssistantService:
             selected_model,
             copy.deepcopy(context["source_anchor"]),
             self._reference_context(context),
-            turns=[Turn(turn_id, turn_question, answer, user_content)],
+            turns=[Turn(turn_id, turn_question, answer, user_content, citations, warnings, retrieval_status)],
             image_data_url=context.get("image_data_url"),
-            system_prompt=system_prompt if skill_record is not None else None,
+            # system_prompt 固定为**不含检索块**的基座：追问时要重新检索，
+            # 不能把首轮的片段一直挂着（那会让第 3 轮还在引用第 1 轮的教材）。
+            system_prompt=base_prompt if (retrieval_block or skill_record is not None) else None,
+            base_prompt=base_prompt,
         )
         with self._state_lock:
             if self._sessions.get(session_id) is not slot:
@@ -659,6 +760,8 @@ class AssistantService:
         clean_node_id = self._optional_id(node_id, "Node id")
         clean_question = self._validate_question(question)
         turn_id = str(uuid4())
+        # 检索放在锁外：它只依赖问题文本，50ms 量级，不该占着会话锁
+        retrieval_block, citations, retrieval_hits, retrieval_status = self._retrieve(clean_question)
         slot = self._existing_slot(session_id)
         with self._state_lock:
             if self._sessions.get(session_id) is not slot:
@@ -677,8 +780,12 @@ class AssistantService:
                         "TURN_ALREADY_PENDING", "当前层已有一个回答正在生成，请稍候。"
                     )
                 level.pending_turn_id = turn_id
+                base_prompt = root.base_prompt or root.system_prompt or SYSTEM_MESSAGE
+                system_prompt = (
+                    f"{base_prompt}\n\n{retrieval_block}" if retrieval_block else base_prompt
+                )
                 messages, partial_answer = self._continuation_messages(
-                    self._messages(level.turns, clean_question, root.system_prompt),
+                    self._messages(level.turns, clean_question, system_prompt),
                     continuation,
                 )
                 provider = root.provider
@@ -719,7 +826,11 @@ class AssistantService:
                 if level.pending_turn_id != turn_id:
                     raise self._request_cancelled()
                 level.pending_turn_id = None
-                level.turns.append(Turn(turn_id, clean_question, answer, clean_question))
+                answer, warnings = self._apply_citations(answer, citations, retrieval_hits)
+                level.turns.append(
+                    Turn(turn_id, clean_question, answer, clean_question, citations, warnings,
+                         retrieval_status)
+                )
                 slot.state.state_version += 1
                 public = slot.state.public()
         self._persist(root)
@@ -883,6 +994,7 @@ class AssistantService:
                     SelectionSourceKind.READING_GUIDE,
                     SelectionSourceKind.INLINE_GUIDANCE,
                     SelectionSourceKind.MASTER_ANSWER,
+                    SelectionSourceKind.FREE_CHAT,
                 }:
                     raise AssistantStateError(
                         "NON_PDF_NOTE_SOURCE_UNAVAILABLE",

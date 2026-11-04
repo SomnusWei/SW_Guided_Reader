@@ -15,8 +15,9 @@ test('阅读器页面不再有章节学习地图面板', async () => {
   }
 });
 
-test('app.js 不再请求知识点/行间教学/master 接口', async () => {
-  const app = await read('app.js');
+test('app.js / screens.js 不再请求知识点/行间教学/master 接口', async () => {
+  // screens.js 的总览页曾漏网：KP 删除后仍请求章节学习地图，总览页常驻
+  // 「Not found. 重试」（2026-10-31 真机反馈），这里把 screens.js 一并看住。
   const forbidden = [
     '/knowledge-map',
     '/inline-teaching',
@@ -24,9 +25,13 @@ test('app.js 不再请求知识点/行间教学/master 接口', async () => {
     '/api/learning/',
     'master-ui.js',
     'inline-ui.js',
+    'createStructureLifecycle',
   ];
-  const hits = forbidden.filter((needle) => app.includes(needle));
-  assert.deepEqual(hits, [], `app.js 仍引用已删除的接口或模块：${hits.join(', ')}`);
+  for (const name of ['app.js', 'screens.js']) {
+    const source = await read(name);
+    const hits = forbidden.filter((needle) => source.includes(needle));
+    assert.deepEqual(hits, [], `${name} 仍引用已删除的接口或模块：${hits.join(', ')}`);
+  }
 });
 
 test('已删除的三个前端模块不再存在于 static 目录', async () => {

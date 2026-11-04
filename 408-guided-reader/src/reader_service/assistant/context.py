@@ -224,6 +224,47 @@ class AssistantContextBuilder:
             "foundation_version": revision["foundation_version"],
         }
 
+    def build_free(self, revision_id: str, page_index: int, *, question: str) -> dict:
+        """无选区自由提问：本页已就绪的正文只作参考语境，不作解释对象。
+
+        这里刻意只读已有行、不排队等 OCR：用户想立刻问一句时，页面准备状态
+        不该挡住对话；本页没准备好就退化成纯对话（语境为空，提示词里会说明）。
+        """
+        revision = self.foundation.library.revision(revision_id)
+        scope = self.scopes.resolve(revision_id, page_index)
+        page = self.foundation.repository.overlay(revision_id, page_index)
+        ready = bool(page) and page.get("status") == "READY"
+        lines = page["lines"] if ready else []
+        page_text = "\n".join(line["text"] for line in lines if line["text"].strip())
+        if len(page_text) > MAX_CONTEXT_CHARS:
+            page_text = page_text[:MAX_CONTEXT_CHARS]
+        try:
+            printed_label = self.outline.page_labels.repository.get(
+                revision_id, page_index
+            ).get("printed_label")
+        except LookupError:
+            printed_label = None
+        foundation_version = (
+            int(page["foundation_version"]) if ready
+            else int(revision["foundation_version"])
+        )
+        return {
+            "scope": scope,
+            "source_kind": "FREE_CHAT",
+            "selected_text": question,
+            "source_anchor": {
+                "kind": "FREE_CHAT",
+                "pdf_page_index": page_index,
+                "question": question,
+                # 自由提问没有字符级锚点，只留一个可审计的位置标识。
+                "page_text_ready": ready,
+            },
+            "same_page_ocr_context": page_text,
+            "page_text_ready": ready,
+            "printed_page_label": printed_label,
+            "foundation_version": foundation_version,
+        }
+
     def build(
         self,
         revision_id: str,
@@ -340,6 +381,8 @@ def provider_user_message(context: dict, question: str | None = None) -> str:
         return provider_visual_user_message(context)
     if context.get("source_kind") == "MASTER_ANSWER":
         return provider_master_user_message(context, question)
+    if context.get("source_kind") == "FREE_CHAT":
+        return provider_free_user_message(context)
     scope: ScopeResolution = context["scope"]
     lines = [
         "【当前解释焦点（用户所选）】",
@@ -420,6 +463,34 @@ def provider_master_user_message(context: dict, question: str | None = None) -> 
         "【原 Master 学习范围的有界教材语境】",
         context["same_page_ocr_context"],
     ])
+    return "\n".join(lines)
+
+
+def provider_free_user_message(context: dict) -> str:
+    """自由提问：问题在前，教材定位与正文只作参考，明确不要求"解释"它。"""
+    scope: ScopeResolution = context["scope"]
+    lines = [
+        "【用户问题】",
+        context["selected_text"],
+        "",
+        "【教材定位（仅用于定位和消歧，不是被提问的对象）】",
+        f"当前 PDF 页码：{scope.pdf_page_index + 1}",
+    ]
+    if scope.chapter_title:
+        lines.append(f"章标题：{scope.chapter_title}")
+    if scope.section_title:
+        lines.append(f"节标题：{scope.section_title}")
+    if context["printed_page_label"]:
+        lines.append(f"印刷页码：{context['printed_page_label']}")
+    page_text = context.get("same_page_ocr_context") or ""
+    if page_text:
+        lines.extend(["", "【当前 PDF 页正文（有界、可能不完整，仅作参考）】", page_text])
+    else:
+        lines.extend([
+            "",
+            "【当前 PDF 页正文】",
+            "（本页文本尚未准备好；本次没有教材语境可用。若问题依赖教材原文，请说明你看不到本页内容。）",
+        ])
     return "\n".join(lines)
 
 

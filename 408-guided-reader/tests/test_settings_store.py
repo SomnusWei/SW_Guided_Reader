@@ -99,6 +99,21 @@ def test_library_root_persists(settings: ReaderSettings, tmp_path: Path):
     assert settings.library_stats()["is_default"] is False
 
 
+def test_library_view_defaults_to_grid_and_persists(settings: ReaderSettings):
+    """书库视图偏好：默认封面网格；切到列表要落盘，且不影响书库根目录。"""
+    assert settings.library_view() == "grid"
+    settings.set_library_view("list")
+    assert settings.library_view() == "list"
+    assert ReaderSettings(settings.data_dir).library_view() == "list", "重开后仍记得"
+    with pytest.raises(SettingsError):
+        settings.set_library_view("table")  # type: ignore[arg-type]
+    target = settings.data_dir / "书库"
+    target.mkdir()
+    settings.set_library_root(str(target))
+    assert settings.library_view() == "list", "换书库目录不该冲掉视图偏好"
+    assert settings.library_root() == target.resolve()
+
+
 def test_appearance_routes_and_onboarding(service):
     """GET/PUT /api/settings/appearance 与 onboarding 标记走 HTTP 的行为。"""
     import json as jsonlib
@@ -109,7 +124,33 @@ def test_appearance_routes_and_onboarding(service):
     with running_server(service) as (base, token):
         status, payload = request_json(f"{base}/api/settings/appearance", token)
         assert status == 200
-        assert payload == {"theme": "system", "themes": ["light", "dark", "system"]}
+        assert payload["theme"] == "system"
+        assert payload["themes"] == ["light", "dark", "system"]
+        assert payload["library_view"] == "grid", "书库默认封面网格"
+        assert payload["library_views"] == ["grid", "list"]
+
+        # 书库视图偏好：切到列表后落盘，重启（换端口）也读得回来
+        status, payload = request_json(
+            f"{base}/api/settings/appearance",
+            token,
+            method="PUT",
+            data=jsonlib.dumps({"library_view": "list"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        assert (status, payload["library_view"]) == (200, "list")
+        assert ReaderSettings(service.paths.root).library_view() == "list"
+        try:
+            request_json(
+                f"{base}/api/settings/appearance",
+                token,
+                method="PUT",
+                data=jsonlib.dumps({"library_view": "table"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            raise AssertionError("table 应该被拒绝")
+        except HTTPError as error:
+            assert error.code == 400
+        assert ReaderSettings(service.paths.root).library_view() == "list"
 
         status, payload = request_json(
             f"{base}/api/settings/appearance",

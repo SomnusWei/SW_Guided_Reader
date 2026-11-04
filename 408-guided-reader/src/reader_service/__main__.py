@@ -59,17 +59,20 @@ from reader_service.foundation import (
     PageLabelRepository,
     PageLabelService,
 )
-from reader_service.foundation.umi_ocr import UmiOcrEngine
+from reader_service.foundation.ocr_backend import build_engine
 from reader_service.jobs import JobRepository, PreparationCoordinator
 from reader_service.outline import OutlineRepository, OutlineService
 from reader_service.server import ReaderServer, handler_factory
 from reader_service.notes import NotesService
+from reader_service.mindmap import MindMapService
+from reader_service.anki import AnkiCardService
 from reader_service.saved_explanations import SavedExplanationService
 from reader_service.plugins import PluginRegistry
 from reader_service.skills import SkillRegistry, seed_default_skills
 from reader_service.settings_store import ReaderSettings
 from reader_service.storage import ManagedPaths
 from reader_service.teaching.service import TeachingService
+from reader_service.textbooks import TextbookService
 
 logger = logging.getLogger(__name__)
 
@@ -145,7 +148,7 @@ def main() -> None:
     foundation = FoundationService(
         service,
         FoundationRepository(service.database),
-        UmiOcrEngine,
+        build_engine,
         render_dpi=args.render_dpi,
     )
     page_labels = PageLabelService(service, PageLabelRepository(service.database))
@@ -161,10 +164,13 @@ def main() -> None:
         outline=outline,
         teaching=teaching,
     )
+    # 2.1 教材检索：索引与挂载登记都在 data-dir 下，构建走后台线程
+    textbooks = TextbookService(args.data_dir, reader_settings)
     assistant = AssistantService(
         AssistantContextBuilder(foundation, outline),
         agent_runtime,
         history=AssistantHistoryService(service.database),
+        textbooks=textbooks,
     )
     saved_explanations = SavedExplanationService(
         assistant,
@@ -201,8 +207,11 @@ def main() -> None:
             skills=skills,
             exporter=MarkdownExporter(service.database, service.paths),
             notes=NotesService(service.database),
+            mindmaps=MindMapService(service.database),
+            anki=AnkiCardService(service.database),
             plugins=plugins,
             seed_source=seed_source,
+            textbooks=textbooks,
         ),
     )
     host, port = server.server_address[:2]

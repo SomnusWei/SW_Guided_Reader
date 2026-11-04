@@ -26,6 +26,8 @@ def running_server(
     saved_explanations=None,
     teaching=None,
     notes=None,
+    mindmaps=None,
+    anki=None,
 ):
     token = "test-launch-token"
     server = ReaderServer(
@@ -34,6 +36,8 @@ def running_server(
             assistant=assistant, saved_explanations=saved_explanations,
             teaching=teaching,
             notes=notes,
+            mindmaps=mindmaps,
+            anki=anki,
         )
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)

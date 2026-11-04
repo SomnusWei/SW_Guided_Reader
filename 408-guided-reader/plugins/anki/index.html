@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Anki 制卡</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- ===================== 列表视图（默认） ===================== -->
+  <section id="list-view" class="view">
+    <header class="bar">
+      <select id="scope" title="范围">
+        <option value="book">本书</option>
+        <option value="all">全部</option>
+      </select>
+      <select id="deck-filter" title="牌组过滤"><option value="">全部牌组</option></select>
+      <input id="search" type="search" placeholder="搜索正文 / 书名…" title="搜索">
+      <button id="refresh" type="button" title="刷新">刷新</button>
+      <span class="spacer"></span>
+      <button id="new-card" type="button" class="primary">＋ 新卡</button>
+      <button id="select-all" type="button">全选</button>
+      <button id="select-none" type="button">全不选</button>
+      <button id="select-invert" type="button">反选</button>
+    </header>
+    <main id="card-list" class="card-list" tabindex="0"></main>
+    <footer class="bar footer">
+      <span id="count" class="muted">0 张卡片</span>
+      <button id="delete-selected" type="button" class="danger">删除所选</button>
+      <span class="spacer"></span>
+      <label class="deck-label" for="deck-name">牌组名</label>
+      <input id="deck-name" type="text" placeholder="未命名牌组（支持 父::子 嵌套）">
+      <button id="export" type="button" class="primary">导出 .apkg</button>
+    </footer>
+    <p id="list-status" class="status" hidden></p>
+  </section>
+
+  <!-- ===================== 编辑视图 ===================== -->
+  <section id="editor-view" class="view" hidden>
+    <header class="bar">
+      <button id="back" type="button">← 返回列表</button>
+      <strong id="editor-title">制卡</strong>
+      <span class="muted" id="editor-book"></span>
+      <span class="spacer"></span>
+      <span class="muted">选中文字按 <kbd>Alt+Q</kbd> 挖空 / 取消 · <kbd>Shift+Alt+Q</kbd> 下一组号</span>
+    </header>
+    <main class="editor-main">
+      <textarea id="card-text" spellcheck="false"
+        placeholder="粘贴或输入要做成填空卡的原文，然后选中一段文字按 Alt+Q…"></textarea>
+      <div class="cloze-toolbar">
+        <span class="muted">挖空组：</span>
+        <button type="button" class="group-btn" data-group="1">c1</button>
+        <button type="button" class="group-btn" data-group="2">c2</button>
+        <button type="button" class="group-btn" data-group="3">c3</button>
+        <button type="button" class="group-btn" data-group="4">c4</button>
+        <button type="button" class="group-btn" data-group="5">c5</button>
+        <span class="muted">提示语法：<code>{{c1::词::提示}}</code></span>
+      </div>
+      <div id="preview" class="preview"></div>
+      <div class="meta-row">
+        <label>背面补充 <textarea id="card-extra" rows="2" placeholder="选填：显示在卡片背面"></textarea></label>
+        <label>标签（空格分隔） <input id="card-tags" type="text" placeholder="太阳病 病机"></label>
+        <label>建议牌组 <input id="card-deck" type="text" placeholder="导出时可再改"></label>
+      </div>
+    </main>
+    <footer class="bar footer">
+      <span id="editor-status" class="status-inline"></span>
+      <span class="spacer"></span>
+      <button id="save" type="button" class="primary">保存</button>
+      <button id="save-new" type="button">保存并新建</button>
+      <button id="editor-cancel" type="button">取消</button>
+    </footer>
+  </section>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

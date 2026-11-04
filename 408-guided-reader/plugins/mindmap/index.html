@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>思维导图</title>
+<style>
+  :root {
+    --bg: #f6f4ef; --panel: #fffdf8; --line: #e2ded4; --ink: #232a27; --muted: #6f6a60;
+    --accent: #8a6d3b; --accent-soft: #f0e6d2; --chip: #eef3f1; --danger: #a33;
+    --node: #fffdf8; --node-border: #d9d4c8; --edge: #b9b3a5;
+  }
+  [data-theme="dark"] {
+    --bg: #171c1a; --panel: #1e2422; --line: #2b3330; --ink: #eee9df; --muted: #a09a8e;
+    --accent: #d6b26a; --accent-soft: #2f2a1f; --chip: #263230; --danger: #e08b8b;
+    --node: #232a27; --node-border: #39423e; --edge: #47524d;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; flex-direction: column; background: var(--bg); color: var(--ink);
+    font: 13px/1.55 "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+    overflow: hidden;
+  }
+  button, select, input { font: inherit; color: inherit; }
+  button {
+    padding: 4px 10px; background: var(--panel); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 7px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  [data-theme="dark"] button.primary { color: #1b201e; }
+
+  .mm-bar {
+    display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+    background: var(--panel); border-bottom: 1px solid var(--line); flex: none;
+  }
+  .mm-bar select { padding: 4px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; max-width: 200px; }
+  .mm-bar input[type="search"] {
+    width: 150px; padding: 4px 8px; background: var(--bg);
+    border: 1px solid var(--line); border-radius: 7px;
+  }
+  .mm-bar button:disabled { opacity: .45; cursor: default; border-color: var(--line); }
+  .mm-spacer { flex: 1; }
+  button.danger { color: var(--danger); border-color: var(--danger); }
+  .mm-meta, .mm-status { color: var(--muted); font-size: 12px; }
+  .mm-status.is-error { color: var(--danger); }
+
+  .mm-main { flex: 1; display: flex; min-height: 0; }
+
+  .mm-side {
+    width: 256px; flex: none; display: flex; flex-direction: column;
+    background: var(--panel); border-right: 1px solid var(--line); min-height: 0;
+  }
+  .mm-side-head { padding: 8px; border-bottom: 1px solid var(--line); display: flex; gap: 6px; align-items: center; }
+  .mm-side-head input {
+    flex: 1; min-width: 0; padding: 4px 8px; background: var(--bg);
+    border: 1px solid var(--line); border-radius: 7px;
+  }
+  .mm-anno-list { flex: 1; overflow: auto; padding: 6px; }
+  .mm-anno {
+    padding: 7px 8px; margin-bottom: 6px; background: var(--bg); border: 1px solid var(--line);
+    border-radius: 8px; cursor: pointer;
+  }
+  .mm-anno:hover { border-color: var(--accent); }
+  .mm-anno-quote { display: block; font-size: 12px; color: var(--ink); }
+  .mm-anno-meta { display: block; margin-top: 3px; font-size: 11px; color: var(--muted); }
+  .mm-side-empty { padding: 12px; color: var(--muted); font-size: 12px; }
+
+  .mm-stage { flex: 1; position: relative; min-width: 0; overflow: hidden; }
+  #canvas { width: 100%; height: 100%; display: block; cursor: grab; }
+  #canvas.is-panning { cursor: grabbing; }
+  .mm-node-body {
+    width: 100%; height: 100%; padding: 12px; overflow: hidden;
+    background: var(--node); border: 1px solid var(--node-border); border-radius: 10px;
+    font-size: 13px; line-height: 20px; word-break: break-word; cursor: pointer;
+    user-select: none;
+  }
+  .mm-node.is-selected .mm-node-body { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .mm-node.is-hit .mm-node-body { border-color: #c9a227; background: color-mix(in srgb, #f5d76e 14%, var(--node)); }
+  .mm-node.is-hit-current .mm-node-body {
+    border-color: #c9a227; box-shadow: 0 0 0 3px color-mix(in srgb, #f5d76e 45%, transparent);
+  }
+  .mm-node.is-root .mm-node-body { background: var(--accent-soft); font-weight: 600; }
+  .mm-node.is-editing .mm-node-body { display: none; }
+  .mm-node-empty { color: var(--muted); }
+  .mm-ref {
+    display: inline-block; padding: 0 5px; margin: 0 1px; border-radius: 5px;
+    background: var(--chip); color: var(--accent); font-size: 12px; white-space: nowrap;
+    max-width: 150px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom;
+  }
+  .mm-ref.is-missing { color: var(--muted); text-decoration: line-through; }
+  .mm-collapse {
+    cursor: pointer; fill: var(--panel); stroke: var(--edge);
+  }
+  .mm-collapse-label { font-size: 10px; fill: var(--muted); pointer-events: none; }
+  .mm-editor {
+    position: absolute; z-index: 4; padding: 10px; resize: none; overflow: hidden;
+    background: var(--node); color: var(--ink); border: 2px solid var(--accent);
+    border-radius: 10px; font: 13px/20px "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  }
+  .mm-edge { fill: none; stroke: var(--edge); stroke-width: 1.5; }
+
+  .mm-empty {
+    position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%);
+    color: var(--muted); font-size: 13px; text-align: center; pointer-events: none;
+  }
+
+  .mm-mention {
+    position: absolute; z-index: 6; width: 320px; max-height: 260px; overflow: auto;
+    background: var(--panel); border: 1px solid var(--accent); border-radius: 9px;
+    box-shadow: 0 10px 26px rgb(0 0 0 / 22%); padding: 4px;
+  }
+  .mm-mention-item { padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+  .mm-mention-item.is-active, .mm-mention-item:hover { background: var(--accent-soft); }
+  .mm-mention-item small { display: block; color: var(--muted); font-size: 11px; }
+  .mm-mention-empty { padding: 10px; color: var(--muted); font-size: 12px; }
+
+  .mm-detail {
+    width: 300px; flex: none; display: flex; flex-direction: column; gap: 10px;
+    padding: 12px; background: var(--panel); border-left: 1px solid var(--line);
+    overflow: auto; min-height: 0;
+  }
+  /* display:flex 会顶掉 hidden 的 UA 样式（同「教材原文」幽灵弹窗的老坑） */
+  .mm-detail[hidden] { display: none; }
+  .mm-detail h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .04em; }
+  .mm-detail-body { font-size: 13px; line-height: 1.65; word-break: break-word; }
+  .mm-detail-body p { margin: 0 0 8px; }
+  .mm-detail-body ul, .mm-detail-body ol { margin: 0 0 8px; padding-left: 20px; }
+  .mm-detail-body blockquote {
+    margin: 0 0 8px; padding: 4px 10px; border-left: 3px solid var(--accent);
+    color: var(--muted); background: var(--bg);
+  }
+  .mm-detail-body code { padding: 1px 4px; background: var(--bg); border-radius: 4px; font-size: 12px; }
+  .mm-detail-body pre { padding: 8px; background: var(--bg); border-radius: 8px; overflow: auto; }
+  .mm-detail-body table { border-collapse: collapse; width: 100%; }
+  .mm-detail-body th, .mm-detail-body td { border: 1px solid var(--line); padding: 4px 6px; font-size: 12px; }
+  .mm-detail-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .mm-ref-list { display: flex; flex-direction: column; gap: 5px; }
+  .mm-ref-item {
+    padding: 6px 8px; background: var(--bg); border: 1px solid var(--line);
+    border-radius: 7px; cursor: pointer; font-size: 12px;
+  }
+  .mm-ref-item.is-missing { color: var(--muted); text-decoration: line-through; }
+  .mm-detail-empty { color: var(--muted); font-size: 12px; }
+
+  dialog.mm-dialog {
+    padding: 16px; border: 1px solid var(--line); border-radius: 12px;
+    background: var(--panel); color: var(--ink); min-width: 300px;
+  }
+  dialog.mm-dialog::backdrop { background: rgb(0 0 0 / 40%); }
+  .mm-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+  .mm-field input, .mm-field select {
+    padding: 5px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 7px;
+  }
+  .mm-dialog-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+</style>
+</head>
+<body data-theme="light">
+  <header class="mm-bar">
+    <select id="graph-select" aria-label="选择导图"></select>
+    <button id="graph-new" type="button">＋ 新图</button>
+    <button id="graph-sweep" type="button" title="按章节把本书批注摊成一张新导图">从批注生成</button>
+    <button id="graph-manage" type="button" title="重命名或删除这张导图">管理</button>
+    <button id="graph-export" type="button" title="导出为 Markdown（可选保存位置）">导出</button>
+    <span id="graph-meta" class="mm-meta"></span>
+    <span class="mm-spacer"></span>
+    <input id="node-search" type="search" placeholder="搜节点…" aria-label="搜索节点">
+    <span id="search-count" class="mm-meta"></span>
+    <button id="search-prev" type="button" title="上一个命中（Shift+Enter）" hidden>↑</button>
+    <button id="search-next" type="button" title="下一个命中（Enter）" hidden>↓</button>
+    <button id="undo" type="button" title="撤销（Ctrl+Z）" disabled>↶</button>
+    <button id="redo" type="button" title="重做（Ctrl+Shift+Z）" disabled>↷</button>
+    <span id="status" class="mm-status" role="status"></span>
+  </header>
+
+  <main class="mm-main">
+    <aside class="mm-side">
+      <div class="mm-side-head">
+        <input id="anno-search" type="search" placeholder="搜本书批注…" aria-label="搜索批注">
+        <span id="anno-count" class="mm-meta"></span>
+      </div>
+      <div id="anno-list" class="mm-anno-list"></div>
+    </aside>
+
+    <section class="mm-stage" id="stage">
+      <svg id="canvas" role="img" aria-label="思维导图画布">
+        <g id="viewport">
+          <g id="edges"></g>
+          <g id="nodes"></g>
+        </g>
+      </svg>
+      <div id="mention" class="mm-mention" hidden></div>
+      <div id="empty-hint" class="mm-empty" hidden></div>
+    </section>
+
+    <aside id="detail" class="mm-detail" hidden></aside>
+  </main>
+
+  <dialog id="graph-dialog" class="mm-dialog">
+    <form method="dialog" id="graph-form">
+      <div class="mm-field">
+        <label for="graph-title">标题</label>
+        <input id="graph-title" name="title" value="全书总结" maxlength="120">
+      </div>
+      <div class="mm-field">
+        <label for="graph-scope">范围</label>
+        <select id="graph-scope" name="scope">
+          <option value="BOOK">全书总结</option>
+          <option value="CHAPTER">章节总结</option>
+        </select>
+      </div>
+      <div class="mm-field" id="chapter-field" hidden>
+        <label for="graph-chapter">章节名（可留空，之后再补）</label>
+        <input id="graph-chapter" name="chapter" maxlength="120" placeholder="例如：第三章 经络">
+      </div>
+      <div class="mm-dialog-actions">
+        <button type="button" id="graph-delete" class="danger" hidden>删除这张图</button>
+        <span class="mm-spacer"></span>
+        <button type="button" id="graph-cancel">取消</button>
+        <button type="submit" class="primary" id="graph-submit">创建</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="./canvas.js"></script>
+</body>
+</html>

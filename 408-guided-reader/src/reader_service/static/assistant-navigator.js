@@ -7,7 +7,7 @@ export function createAssistantNavigator(panel, focus) {
   const tree = document.createElement('div'); tree.setAttribute('role', 'tree');
   tree.setAttribute('aria-label', '解释主题层级'); sidebar.append(title, tree);
   const main = document.createElement('div'); main.className = 'assistant-conversation';
-  for (const id of ['assistant-context-bar','assistant-children','assistant-scope','assistant-region-preview','assistant-first-turn','assistant-turns','assistant-empty','assistant-follow-up']) {
+  for (const id of ['assistant-context-bar','assistant-children','assistant-scope','assistant-region-preview','assistant-first-turn','assistant-free-turn','assistant-turns','assistant-empty','assistant-follow-up']) {
     const element = document.getElementById(id);
     if (element) main.append(element);
   }

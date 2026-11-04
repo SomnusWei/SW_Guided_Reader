@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- 声明本文档两种配色都能画（实际用 data-theme 自己上色）。
+     不声明的话，宿主页面是浅色主题 + 系统是深色模式时，
+     Chromium 会给透明 iframe 强制衬一层不透明白底，把 PDF 全盖住（2026-11-01 真机实测）。 -->
+<meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<title>阅读尺</title>
+<style>
+  :root {
+    --band-fill: rgba(255, 205, 88, .17);
+    --band-edge: rgba(186, 133, 20, .46);
+    --knob-bg: rgba(255, 252, 244, .92);
+    --knob-border: rgba(172, 126, 26, .58);
+    --knob-ink: rgba(140, 100, 16, .78);
+    --rail: rgba(150, 120, 40, .28);
+  }
+  html[data-theme="dark"] {
+    --band-fill: rgba(136, 190, 255, .15);
+    --band-edge: rgba(118, 166, 232, .5);
+    --knob-bg: rgba(38, 44, 54, .9);
+    --knob-border: rgba(120, 168, 232, .6);
+    --knob-ink: rgba(178, 206, 244, .82);
+    --rail: rgba(126, 166, 220, .3);
+  }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; color-scheme: light dark; }
+  body { pointer-events: none; -webkit-user-select: none; user-select: none; }
+
+  /* 横尺：整行宽度的半透明带，上下各一条细边，字看得清、行读得出 */
+  #band {
+    position: fixed; left: 0; right: 0; height: 46px; top: 0;
+    transform: translateY(-50%);
+    background: var(--band-fill);
+    border-top: 1px solid var(--band-edge);
+    border-bottom: 1px solid var(--band-edge);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16);
+  }
+
+  /* 左侧竖直滑轨 + 滑块：宿主接住这 56px 里的指针事件，再转发进来 */
+  #rail {
+    position: fixed; top: 12px; bottom: 12px; width: 2px; border-radius: 1px;
+    background: var(--rail);
+  }
+  #knob {
+    position: fixed; width: 26px; height: 32px; border-radius: 14px;
+    background: var(--knob-bg); border: 1px solid var(--knob-border);
+    box-shadow: 0 2px 8px rgba(40, 34, 14, .16);
+    display: grid; place-content: center; gap: 3px;
+  }
+  #knob i { display: block; width: 10px; height: 1.5px; border-radius: 1px; background: var(--knob-ink); }
+</style>
+</head>
+<body>
+<div id="band"></div>
+<div id="rail"></div>
+<div id="knob" aria-hidden="true"><i></i><i></i><i></i></div>
+<script>
+(() => {
+  const BAND = 46;
+  const state = { height: window.innerHeight || 1, width: window.innerWidth || 1, grab: 56, y: 0, ready: false };
+  const band = document.getElementById("band");
+  const rail = document.getElementById("rail");
+  const knob = document.getElementById("knob");
+
+  const clamp = (value) => {
+    const half = BAND / 2;
+    return Math.max(half, Math.min(state.height - half, value));
+  };
+
+  function paint() {
+    band.style.top = `${state.y}px`;
+    knob.style.top = `${state.y - 16}px`;
+    knob.style.left = `${Math.max(2, state.grab / 2 - 13)}px`;
+    rail.style.left = `${Math.max(2, state.grab / 2 - 1)}px`;
+  }
+
+  function tell() {
+    try {
+      parent.postMessage({ type: "lt-overlay-position", y: state.y, height: state.height }, "*");
+    } catch { /* 宿主走了就算了 */ }
+  }
+
+  function setY(value, { report = true } = {}) {
+    state.y = clamp(Number.isFinite(value) ? value : state.y);
+    paint();
+    if (report) tell();
+  }
+
+  function setTheme(theme) {
+    document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
+  }
+
+  window.addEventListener("message", (event) => {
+    const data = event.data;
+    if (!data || typeof data !== "object") return;
+    if (data.type === "lt-overlay-host") {
+      // 尺寸变化时按原来的相对位置保持（首次进来落在 45% 高度）
+      const nextHeight = Number(data.height) > 0 ? Number(data.height) : state.height;
+      const ratio = state.height > BAND ? state.y / state.height : 0.45;
+      state.height = nextHeight;
+      state.width = Number(data.width) > 0 ? Number(data.width) : state.width;
+      if (Number(data.grab) > 0) state.grab = Number(data.grab);
+      if (data.theme) setTheme(data.theme);
+      state.ready = true;
+      setY(state.ready && state.y ? ratio * state.height : nextHeight * 0.45, { from: "host" });
+      return;
+    }
+    if (data.type === "lt-overlay-drag") {
+      if (data.phase === "start" && Number.isFinite(Number(data.y))) {
+        // 抓滑块时保持"指到哪拖到哪"：先对齐一次
+        setY(Number(data.y));
+        return;
+      }
+      if (Number.isFinite(Number(data.y))) setY(Number(data.y));
+    }
+  });
+
+  window.addEventListener("resize", () => {
+    const ratio = state.height > BAND ? state.y / state.height : 0.45;
+    state.height = window.innerHeight || state.height;
+    state.width = window.innerWidth || state.width;
+    setY(ratio * state.height);
+  });
+
+  setTheme(new URLSearchParams(location.search).get("theme") || "light");
+  state.y = clamp((window.innerHeight || 1) * 0.45);
+  paint();
+})();
+</script>
+</body>
+</html>

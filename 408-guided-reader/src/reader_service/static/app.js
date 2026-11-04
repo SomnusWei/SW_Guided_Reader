@@ -22,8 +22,11 @@ import { createAiKeysSettings } from "/ai-keys-ui.js";
 import { comboFromEvent, createShortcutsSection } from "/shortcuts-ui.js";
 import { createSettingsUI, createOcrBanner } from "/settings-ui.js";
 import { createPluginsSettings } from "/plugins-ui.js";
+import { createTextbookSettings, citationStatusHint } from "/textbook-ui.js";
+import { createCitationPanel, renderCitationBar, bindCitationChips } from "/citation-panel.js";
 import { createAssistantHistoryUI } from "/assistant-history-ui.js";
 import { createPluginHost } from "/plugin-host.js";
+import { createPluginOverlayHost } from "/plugin-overlay.js";
 import { createThemeController } from "/theme.js";
 import { createOnboarding } from "/onboarding.js";
 
@@ -31,7 +34,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/pdf.worker.mjs";
 const pdfSession = createPdfSession(options => pdfjsLib.getDocument(options));
 
 const elements = Object.fromEntries(
-  ["library-home", "library-empty", "import-input", "book-list", "book-count", "reader", "reader-title", "viewer", "pages", "page-number", "page-total", "previous-page", "next-page", "zoom-out", "zoom-in", "zoom-value", "reader-more", "reader-more-toggle", "reader-more-menu", "preparation-status", "printed-page-edit", "printed-page-label", "outline-toggle", "outline-panel", "outline-close", "outline-status", "outline-tree", "outline-empty", "status", "back-to-library", "search-toggle", "search-panel", "search-close", "search-form", "search-query", "search-coverage", "search-results", "search-empty", "marks-toggle", "marks-count", "marks-panel", "marks-page", "marks-list", "marks-empty", "marks-close", "assistant-toggle", "assistant-panel", "assistant-resize-handle", "assistant-expand", "assistant-title", "assistant-model", "assistant-model-lock", "assistant-close", "assistant-context-bar", "assistant-root-switcher", "assistant-back", "assistant-depth", "assistant-close-root", "assistant-breadcrumb", "assistant-children", "assistant-child-list", "assistant-scope", "assistant-first-turn", "assistant-draft-text", "assistant-supplement-label", "assistant-supplement", "assistant-start", "assistant-readiness", "assistant-turns", "assistant-empty", "assistant-follow-up", "assistant-question", "assistant-send", "assistant-answer-actions", "assistant-ask-deeper", "assistant-save-excerpt", "assistant-cancel-selection", "selection-actions", "copy-selection", "ask-selection", "save-highlight", "add-note", "cancel-selection", "note-editor", "annotation-note", "save-note", "save-underline", "annotations-toggle", "annotations-count", "annotations-panel", "annotations-close", "annotations-list", "annotations-empty", "annotations-status", "annotations-export", "annotations-sync", "annotation-textbox", "annotation-region", "annotation-sticky", "reader-settings", "outline-import", "assistant-export", "assistant-history", "notes-toggle", "notes-panel", "notes-panel-close", "notes-panel-context", "notes-frame"]
+  ["library-home", "library-empty", "import-input", "book-list", "book-count", "reader", "reader-title", "viewer", "pages", "page-number", "page-total", "previous-page", "next-page", "zoom-out", "zoom-in", "zoom-value", "reader-more", "reader-more-toggle", "reader-more-menu", "preparation-status", "printed-page-edit", "printed-page-label", "outline-toggle", "outline-panel", "outline-close", "outline-status", "outline-tree", "outline-empty", "status", "back-to-library", "search-toggle", "search-panel", "search-close", "search-form", "search-query", "search-coverage", "search-results", "search-empty", "marks-toggle", "marks-count", "marks-panel", "marks-page", "marks-list", "marks-empty", "marks-close", "assistant-toggle", "assistant-panel", "assistant-resize-handle", "assistant-expand", "assistant-title", "assistant-model", "assistant-model-lock", "assistant-close", "assistant-context-bar", "assistant-root-switcher", "assistant-back", "assistant-depth", "assistant-close-root", "assistant-breadcrumb", "assistant-children", "assistant-child-list", "assistant-scope", "assistant-first-turn", "assistant-draft-text", "assistant-supplement-label", "assistant-supplement", "assistant-start", "assistant-free-turn", "assistant-free-question", "assistant-free-send", "assistant-free-hint", "assistant-readiness", "assistant-turns", "assistant-empty", "assistant-follow-up", "assistant-question", "assistant-send", "assistant-answer-actions", "assistant-ask-deeper", "assistant-save-excerpt", "assistant-cancel-selection", "selection-actions", "copy-selection", "ask-selection", "save-highlight", "add-note", "cancel-selection", "note-editor", "annotation-note", "save-note", "save-underline", "annotations-toggle", "annotations-count", "annotations-panel", "annotations-close", "annotations-list", "annotations-empty", "annotations-status", "annotations-export", "annotations-sync", "annotation-textbox", "annotation-region", "annotation-sticky", "reader-settings", "outline-import", "assistant-export", "assistant-history", "notes-toggle", "notes-panel", "notes-panel-close", "notes-panel-context", "notes-frame", "notes-panel-pin", "notes-drag-head"]
     .map((id) => [id, document.getElementById(id)]),
 );
 
@@ -176,6 +179,15 @@ const pluginsSettings = createPluginsSettings({
   api, announce, onOpen: (id) => pluginBridge.openWindow(id), onChanged: () => pluginBridge.refresh(),
 });
 
+const textbookSettings = createTextbookSettings({
+  api,
+  announce,
+  onMountedHint: (mounted) => { if (!mounted) skillsSettings.refresh?.(); },
+});
+const citationPanel = createCitationPanel({ api, announce });
+// 回答会被反复重渲染，chip 用委托绑在容器上（只绑一次）
+bindCitationChips(elements["assistant-turns"], (citation) => citationPanel.open(citation));
+
 settings = createSettingsUI({
   api,
   revisionId: () => state.revision?.id,
@@ -184,6 +196,7 @@ settings = createSettingsUI({
   aiKeysSection: aiKeysSettings,
   shortcutsSection: shortcutsSettings,
   pluginsSection: pluginsSettings,
+  textbookSection: textbookSettings,
   themeController,
   onSyncNow: () => syncAllAnnotations({ silent: false }),
   onSyncStateChange: () => annotationPanel.render(),
@@ -2090,6 +2103,7 @@ function syncFirstTurnEligibility() {
   const readiness = elements["assistant-readiness"];
   readiness.hidden = !state.assistantDraft || callable;
   readiness.textContent = readiness.hidden ? "" : unavailable;
+  if (!elements["assistant-free-turn"].hidden) freeChatEligibility();
 }
 
 function emptyAssistantState() {
@@ -2665,8 +2679,10 @@ function resetAssistantPanel() {
     ? "等待教材选区" : "当前 AI provider 未配置，Reader 其余功能仍可使用";
   elements["assistant-turns"].replaceChildren();
   elements["assistant-empty"].hidden = false;
-  elements["assistant-empty"].textContent = "在原始 PDF 中选择文字，右键选择「问 AI」。";
+  elements["assistant-empty"].textContent = "直接提问即可；想让它解释某句原话时，先选中文字再问会更聚焦。";
   elements["assistant-first-turn"].hidden = true;
+  elements["assistant-free-turn"].hidden = true;
+  elements["assistant-free-question"].value = "";
   elements["assistant-follow-up"].hidden = true;
   elements["assistant-context-bar"].hidden = true;
   elements["assistant-breadcrumb"].hidden = true;
@@ -2694,6 +2710,9 @@ function openAssistantPanel({ overlay = false } = {}) {
   elements["marks-toggle"].setAttribute("aria-expanded", "false");
   state.searchRequest += 1;
   clearSearchMatch();
+  // 无草稿时打开面板（入口按钮直接点开）必须当场画出自由提问框；
+  // 选区草稿由调用方随后自行 renderAssistantDraft()。
+  if (!state.assistantDraft) renderAssistantWorkspace();
 }
 
 function assistantScopeText(scope) {
@@ -2720,8 +2739,11 @@ function applyAssistantState(nextState) {
 function renderAssistantNavigation(current) {
   assistantNavigator.render(state.assistantState);
   const entry = elements["assistant-toggle"];
-  entry.hidden = !state.assistantDraft && !state.assistantState.roots.length;
-  entry.title = state.assistantDraft ? "继续当前选区的临时解释" : `继续临时解释：${current?.label || "已有解释主题"}`;
+  // 不再依赖"有没有选区/历史"：只要打开了一本书，就能点进来直接提问。
+  entry.hidden = !state.revision?.id || !state.readerSessionId;
+  entry.title = state.assistantDraft
+    ? "继续当前选区的临时解释"
+    : current ? `继续当前话题；也可以关闭主题后重新提问` : "直接向 AI 提问，不必先选文字";
   const roots = state.assistantState.roots || [];
   elements["assistant-context-bar"].hidden = !current || current.depth < 4;
   elements["assistant-root-switcher"].replaceChildren(...roots.map((root) => {
@@ -2779,6 +2801,11 @@ function renderAssistantWorkspace() {
     return;
   }
   const current = state.assistantState.current;
+  if (!current) {
+    // 没有正在看的主题：直接给自由提问框，不再要求先去选文字。
+    renderAssistantFree();
+    return;
+  }
   const root = state.assistantState.roots.find(root => root.root_id === current?.root_id);
   const visual = root?.created_from.kind === 'VISUAL_REGION';
   const regionPreview = assistantRegionImages.get(current?.root_id);
@@ -2786,16 +2813,7 @@ function renderAssistantWorkspace() {
   renderAssistantNavigation(current);
   elements["assistant-title"].textContent = current?.label || "问 AI";
   elements["assistant-first-turn"].hidden = true;
-  if (!current) {
-    elements["assistant-scope"].textContent = state.assistantConfigured
-      ? "等待教材选区" : "当前 AI provider 未配置，Reader 其余功能仍可使用";
-    elements["assistant-turns"].replaceChildren();
-    elements["assistant-empty"].textContent = "在原始 PDF 中选择文字，右键选择「问 AI」。";
-    elements["assistant-empty"].hidden = false;
-    elements["assistant-follow-up"].hidden = true;
-    syncModelSelector();
-    return;
-  }
+  elements["assistant-free-turn"].hidden = true;
   elements["assistant-scope"].textContent = visual
     ? assistantRegionSourceText(current.scope, root.created_from.visual_region)
     : assistantScopeText(current.scope);
@@ -2814,7 +2832,7 @@ function renderAssistantWorkspace() {
     question.textContent = turn.question;
     const answer = document.createElement("div");
     answer.className = "assistant-answer-bubble";
-    renderAssistantAnswer(answer, turn.answer);
+    renderAssistantAnswer(answer, turn.answer, turn.citations || null);
     const leadingHeading = answer.firstElementChild;
     if (leadingHeading?.matches("h1, h2, h3")
         && leadingHeading.textContent.trim() === turn.question.trim()) {
@@ -2826,6 +2844,30 @@ function renderAssistantWorkspace() {
       answer.dataset.turnId = turn.turn_id;
       answer.dataset.currentAnswer = "true";
       if (current.depth >= 5) answer.title = "已到第 5 层；可在下方继续追问";
+    }
+    // 回答下方按顺序挂：出处条 → 提示条。
+    // 注意不能用 answer.after()：此刻 answer 还没 append 进 article，
+    // ChildNode.after() 在无父节点时是静默 no-op，出处条会整块消失。
+    const trailing = [];
+    if (Array.isArray(turn.citations) && turn.citations.length) {
+      answer.dataset.citations = JSON.stringify(turn.citations);
+      trailing.push(renderCitationBar(turn.citations, (citation) => citationPanel.open(citation)));
+    }
+    // 没有用上教材时明确说一句，避免用户把"通用知识"当成"教材原文"
+    const retrievalHint = citationStatusHint(turn.retrieval_status);
+    if (retrievalHint) {
+      const note = document.createElement("p");
+      note.className = "assistant-retrieval-note";
+      note.textContent = retrievalHint.text;
+      if (retrievalHint.action) {
+        const link = document.createElement("button");
+        link.type = "button";
+        link.className = "assistant-retrieval-link";
+        link.textContent = retrievalHint.action;
+        link.addEventListener("click", () => settings.open?.("ai"));
+        note.append(" ", link);
+      }
+      trailing.push(note);
     }
     const turnActions = document.createElement("div");
     turnActions.className = "assistant-turn-actions";
@@ -2839,13 +2881,13 @@ function renderAssistantWorkspace() {
     const saved = state.assistantSavedTurns.has(saveKey);
     save.textContent = saved ? "已保存" : "保存到笔记";
     save.disabled = saved;
-    save.hidden = ["READING_GUIDE", "INLINE_GUIDANCE", "VISUAL_REGION"].includes(state.assistantState.roots.find((root) => root.root_id === current.root_id)?.created_from.kind);
+    save.hidden = ["READING_GUIDE", "INLINE_GUIDANCE", "VISUAL_REGION", "MASTER_ANSWER", "FREE_CHAT"].includes(state.assistantState.roots.find((root) => root.root_id === current.root_id)?.created_from.kind);
     turnActions.append(save);
     // The implicit visual prompt is transport context, not a user-authored message.
     const implicitVisualQuestion = visual && !current.node_id && index === 0
       && turn.question.trim() === '请解释这个区域中的内容和关系。';
     if (!implicitVisualQuestion) article.append(question);
-    article.append(answer, turnActions);
+    article.append(answer, ...trailing, turnActions);
     return article;
   });
   if (current.pending) {
@@ -2885,8 +2927,63 @@ function renderAssistantConversation(conversation) {
   applyAssistantState(conversation);
 }
 
+function freeChatScopeText() {
+  const pageIndex = state.currentPage;
+  const containing = state.outlineNodes
+    .filter(node => node.resolution_state === "RESOLVED"
+      && Number.isInteger(node.start_page) && node.start_page <= pageIndex
+      && (!Number.isInteger(node.end_page) || node.end_page >= pageIndex))
+    .sort((a, b) => (b.depth || 0) - (a.depth || 0));
+  const title = containing.find(node => node.title)?.title;
+  return [title, `PDF ${pageIndex + 1}`].filter(Boolean).join(" · ");
+}
+
+function freeChatEligibility() {
+  const selected = selectedProviderStatus();
+  const callable = Boolean(selected?.configured && !selected.cooling);
+  const message = state.assistantPending
+    ? "正在等待上一条回答…"
+    : callable ? "" : selectedProviderUnavailableMessage(selected);
+  const send = elements["assistant-free-send"];
+  const form = elements["assistant-free-turn"];
+  send.disabled = !callable || state.assistantPending;
+  send.title = callable ? "把问题发给 AI" : message;
+  const hint = elements["assistant-free-hint"];
+  hint.hidden = !message;
+  hint.textContent = message;
+  form.classList.toggle("unavailable", !callable);
+  return callable;
+}
+
+function renderAssistantFree() {
+  state.assistantRenderedKey = null;
+  const current = state.assistantState.current;
+  renderAssistantRegion(null);
+  renderAssistantNavigation(current);
+  elements["assistant-title"].textContent = "问 AI";
+  elements["assistant-first-turn"].hidden = true;
+  elements["assistant-follow-up"].hidden = true;
+  elements["assistant-turns"].replaceChildren();
+  elements["assistant-scope"].textContent = state.assistantConfigured
+    ? freeChatScopeText() : "当前 AI provider 未配置，Reader 其余功能仍可使用";
+  elements["assistant-scope"].title = elements["assistant-scope"].textContent;
+  const form = elements["assistant-free-turn"];
+  form.hidden = false;
+  // 技能与模型选择跟着表单走：同一个 DOM 节点，同一时刻只挂在一个容器里。
+  form.prepend(skillPicker.element);
+  form.append(modelControl);
+  elements["assistant-empty"].hidden = false;
+  elements["assistant-empty"].textContent = state.assistantState.roots.length
+    ? "已保留的对话仍在左侧主题里；这里可以直接开始一个新话题。"
+    : "直接提问即可；想让它解释某句原话时，先选中文字再问会更聚焦。";
+  freeChatEligibility();
+  syncModelSelector();
+  elements["assistant-free-question"].focus({ preventScroll: true });
+}
+
 function renderAssistantDraft() {
   state.assistantRenderedKey = null;
+  elements["assistant-free-turn"].hidden = true;
   elements["assistant-first-turn"].prepend(skillPicker.element);
   elements["assistant-first-turn"].append(modelControl);
   const draft = state.assistantDraft;
@@ -3223,6 +3320,55 @@ async function sendAssistantFirstTurn(continuationText = "") {
   } finally {
     state.assistantPending = false;
     syncModelSelector();
+  }
+}
+
+async function sendAssistantFreeTurn(continuationText = "") {
+  const revisionId = state.revision?.id;
+  const readerSessionId = state.readerSessionId;
+  const question = elements["assistant-free-question"].value.trim();
+  if (!question || !revisionId || !readerSessionId || state.assistantPending) return;
+  if (!freeChatEligibility()) return;
+  // 上下文固定用"提问那一刻"的页：流式返回后再翻页也不该改这一轮的依据。
+  const pageIndex = Number.isInteger(state.currentPage) ? state.currentPage : 0;
+  state.assistantPending = true;
+  syncModelSelector();
+  elements["assistant-free-turn"].hidden = true;
+  elements["assistant-empty"].hidden = true;
+  try {
+    const payload = await runAssistantStream({
+      path: `/api/revisions/${revisionId}/assistant/ask`,
+      question,
+      retry: (partial) => sendAssistantFreeTurn(partial),
+      streamKey: `free:${readerSessionId}`,
+      initialContent: continuationText,
+      body: {
+        reader_session_id: readerSessionId,
+        provider: state.assistantActiveProvider,
+        source_kind: "FREE_CHAT",
+        pdf_page_index: pageIndex,
+        question,
+        ...assistantSkillField(),
+        ...(continuationText ? { continuation: { partial_answer: continuationText } } : {}),
+      },
+    });
+    if (state.readerSessionId !== readerSessionId) return;
+    elements["assistant-free-question"].value = "";
+    applyAssistantState(payload.assistant);
+  } catch (error) {
+    // 先把输入框还回来，再处理技能/状态：问题必须留在原位，重试按钮才有意义。
+    if (state.readerSessionId === readerSessionId && !state.assistantState.current) {
+      elements["assistant-free-turn"].hidden = false;
+      if (!elements["assistant-free-question"].value) {
+        elements["assistant-free-question"].value = question;
+      }
+    }
+    if (reportSkillFailure(error)) return;
+    if (error.code?.startsWith("AI_")) await refreshAssistantStatus();
+  } finally {
+    state.assistantPending = false;
+    syncModelSelector();
+    if (!elements["assistant-free-turn"].hidden) freeChatEligibility();
   }
 }
 
@@ -4651,34 +4797,159 @@ function setNotesPanelOpen(open, { focus = false } = {}) {
       frame.src = notesFrameSrc();
       frame.addEventListener("load", () => pushNotesContext());
     }
-    // 抽屉会把 PDF 列压窄；其他浮层先收起，避免面板互相叠压
-    chapterEntry.close();
-    closeDirectory();
-    guide.close();
-    // 问 AI 可以和笔记并排（PDF｜笔记｜AI）；只有 AI 已全屏展开或窗口太窄时才收起它
-    if (state.assistantExpanded || elements.reader.clientWidth <= 900) {
-      setAssistantPanelOpen(false);
-    }
-    for (const id of ["search-panel", "marks-panel"]) {
-      const overlay = document.getElementById(id);
-      if (overlay) overlay.hidden = true;
-    }
-    elements["marks-toggle"].setAttribute("aria-expanded", "false");
-    elements["search-toggle"].setAttribute("aria-expanded", "false");
-    state.searchRequest += 1;
-    clearSearchMatch();
+    applyNotesGeometry();
     panel.hidden = false;
-    elements.reader.classList.add("notes-open");
     toggle.setAttribute("aria-expanded", "true");
     pushNotesContext();
     return;
   }
   if (panel.hidden) return;
   panel.hidden = true;
-  elements.reader.classList.remove("notes-open");
   toggle.setAttribute("aria-expanded", "false");
   if (focus) toggle.focus({ preventScroll: true });
 }
+
+/* ---------- 笔记浮层：拖动 / 缩放 / 置顶，几何记忆在 localStorage ---------- */
+
+const NOTES_GEOMETRY_KEY = "notes-float-geometry";
+const NOTES_FLOAT_MIN_W = 320;
+const NOTES_FLOAT_MIN_H = 300;
+
+function clampFloat(value, min, max) {
+  return Math.min(Math.max(value, min), Math.max(min, max));
+}
+
+function applyNotesGeometry() {
+  const panel = elements["notes-panel"];
+  let geom = null;
+  try { geom = JSON.parse(localStorage.getItem(NOTES_GEOMETRY_KEY) || "null"); } catch (_e) { geom = null; }
+  const vw = document.documentElement.clientWidth;
+  const vh = document.documentElement.clientHeight;
+  const width = clampFloat(Number(geom?.width) || 620, NOTES_FLOAT_MIN_W, vw - 24);
+  const height = clampFloat(Number(geom?.height) || 640, NOTES_FLOAT_MIN_H, vh - 24);
+  let left = Number(geom?.left);
+  let top = Number(geom?.top);
+  if (!Number.isFinite(left) || left < 8 || left + width > vw - 8) left = Math.max(8, vw - width - 28);
+  if (!Number.isFinite(top) || top < 8 || top + height > vh - 8) top = 84;
+  panel.style.width = `${width}px`;
+  panel.style.height = `${height}px`;
+  panel.style.left = `${Math.round(left)}px`;
+  panel.style.top = `${Math.round(top)}px`;
+  panel.style.right = "auto";
+  setNotesPinned(Boolean(geom?.pinned), { save: false });
+}
+
+function setNotesPinned(pinned, { save = true } = {}) {
+  const panel = elements["notes-panel"];
+  const pin = elements["notes-panel-pin"];
+  if (!panel) return;
+  panel.classList.toggle("pinned", pinned);
+  if (pin) pin.setAttribute("aria-pressed", pinned ? "true" : "false");
+  if (save) saveNotesGeometry();
+}
+
+function saveNotesGeometry() {
+  const panel = elements["notes-panel"];
+  if (!panel) return;
+  try {
+    localStorage.setItem(NOTES_GEOMETRY_KEY, JSON.stringify({
+      left: panel.offsetLeft,
+      top: panel.offsetTop,
+      width: panel.offsetWidth,
+      height: panel.offsetHeight,
+      pinned: panel.classList.contains("pinned"),
+    }));
+  } catch (_error) { /* 存不下就算了 */ }
+}
+
+// 拖动：按住标题栏（按钮除外）整窗移动，限定在视口内
+function setupNotesDrag() {
+  const head = elements["notes-drag-head"];
+  const panel = elements["notes-panel"];
+  if (!head || !panel || head.dataset.dragBound) return;
+  head.dataset.dragBound = "1";
+  head.addEventListener("pointerdown", (event) => {
+    if (event.target.closest("button")) return;
+    if (event.button !== 0) return;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const startLeft = panel.offsetLeft;
+    const startTop = panel.offsetTop;
+    head.setPointerCapture(event.pointerId);
+    const onMove = (move) => {
+      const vw = document.documentElement.clientWidth;
+      const vh = document.documentElement.clientHeight;
+      const left = clampFloat(startLeft + move.clientX - startX, 8 - panel.offsetWidth + 60, vw - 60);
+      const top = clampFloat(startTop + move.clientY - startY, 4, vh - 40);
+      panel.style.left = `${Math.round(left)}px`;
+      panel.style.top = `${Math.round(top)}px`;
+    };
+    const onUp = () => {
+      head.removeEventListener("pointermove", onMove);
+      head.removeEventListener("pointerup", onUp);
+      saveNotesGeometry();
+    };
+    head.addEventListener("pointermove", onMove);
+    head.addEventListener("pointerup", onUp);
+    event.preventDefault();
+  });
+}
+
+// 缩放：四边 + 四角手柄
+function setupNotesResize() {
+  const panel = elements["notes-panel"];
+  if (!panel || panel.dataset.resizeBound) return;
+  panel.dataset.resizeBound = "1";
+  for (const handle of panel.querySelectorAll(".rz")) {
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      const dir = handle.dataset.dir;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const start = {
+        left: panel.offsetLeft, top: panel.offsetTop,
+        width: panel.offsetWidth, height: panel.offsetHeight,
+      };
+      handle.setPointerCapture(event.pointerId);
+      const vw = document.documentElement.clientWidth;
+      const vh = document.documentElement.clientHeight;
+      const onMove = (move) => {
+        const dx = move.clientX - startX;
+        const dy = move.clientY - startY;
+        let { left, top, width, height } = start;
+        if (dir.includes("e")) width = clampFloat(start.width + dx, NOTES_FLOAT_MIN_W, vw - start.left - 8);
+        if (dir.includes("s")) height = clampFloat(start.height + dy, NOTES_FLOAT_MIN_H, vh - start.top - 8);
+        if (dir.includes("w")) {
+          width = clampFloat(start.width - dx, NOTES_FLOAT_MIN_W, start.left + start.width - 8);
+          left = start.left + start.width - width;
+        }
+        if (dir.includes("n")) {
+          height = clampFloat(start.height - dy, NOTES_FLOAT_MIN_H, start.top + start.height - 8);
+          top = start.top + start.height - height;
+        }
+        panel.style.left = `${Math.round(left)}px`;
+        panel.style.top = `${Math.round(top)}px`;
+        panel.style.width = `${Math.round(width)}px`;
+        panel.style.height = `${Math.round(height)}px`;
+      };
+      const onUp = () => {
+        handle.removeEventListener("pointermove", onMove);
+        handle.removeEventListener("pointerup", onUp);
+        saveNotesGeometry();
+      };
+      handle.addEventListener("pointermove", onMove);
+      handle.addEventListener("pointerup", onUp);
+      event.preventDefault();
+      event.stopPropagation();
+    });
+  }
+}
+
+elements["notes-panel-pin"]?.addEventListener("click", () => {
+  setNotesPinned(!elements["notes-panel"].classList.contains("pinned"));
+});
+setupNotesDrag();
+setupNotesResize();
 
 elements["notes-toggle"].addEventListener("click", () => {
   setNotesPanelOpen(elements["notes-panel"].hidden);
@@ -4699,6 +4970,7 @@ function currentPluginSelection() {
     page: state.selection?.pageIndex ?? state.currentPage ?? null,
     bookId: state.book?.id || null,
     bookTitle: state.book?.title || null,
+    revisionId: state.revision?.id || null,
   };
 }
 
@@ -4726,16 +4998,27 @@ const pluginHost = createPluginHost({
   getContext: currentPluginSelection,
   getTheme: currentThemeName,
   onSearchInBook: searchInBookFromPlugin,
+  onRevealPage: (page, offset) => goToPage(page, offset),
 });
-pluginBridge.refresh = () => pluginHost.refresh();
+// 浮层插件（如阅读尺）：跟着 #viewer 铺一层透明 iframe，不挡选字与翻页。
+const pluginOverlayHost = createPluginOverlayHost({
+  request: api,
+  getTheme: currentThemeName,
+  getViewer: () => elements.viewer,
+  getReader: () => elements.reader,
+});
+pluginOverlayHost.bind();
+
+pluginBridge.refresh = () => { pluginOverlayHost.refresh(); return pluginHost.refresh(); };
 pluginBridge.pushTheme = (theme) => pluginHost.pushTheme(theme);
 pluginBridge.openWindow = (id) => pluginHost.openWindow(id);
 pluginHost.bind();
 pluginHost.refresh();
+pluginOverlayHost.refresh();
+window.pluginOverlayHost = pluginOverlayHost;
 window.pluginHost = pluginHost;
 window.themeController = themeController;
 elements["assistant-toggle"].addEventListener("click", () => {
-  if (!state.assistantDraft && !state.assistantState.roots.length) return;
   const opening = elements["assistant-panel"].hidden || elements["assistant-panel"].classList.contains("master-active");
   if (opening) {
     openAssistantPanel();
@@ -4777,6 +5060,10 @@ elements["assistant-model"].addEventListener("change", () => {
 elements["assistant-first-turn"].addEventListener("submit", (event) => {
   event.preventDefault();
   sendAssistantFirstTurn();
+});
+elements["assistant-free-turn"].addEventListener("submit", (event) => {
+  event.preventDefault();
+  sendAssistantFreeTurn();
 });
 elements["assistant-root-switcher"].addEventListener("change", () => {
   const rootId = elements["assistant-root-switcher"].value;

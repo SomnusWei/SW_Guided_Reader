@@ -1,13 +1,18 @@
 """Sync durable Reader annotations into the original PDF as standard PDF comments.
 
-The module owns three jobs:
+The module owns four jobs:
 
 1. ``write_annotations`` — full sync: remove every Reader-marked annotation,
    write the current annotation set, and replace the source PDF atomically.
-2. ``export_annotated_copy`` — write the same result to a copy, never touching
+2. ``apply_changes`` — incremental sync: append / replace / remove only the
+   annotations named by the caller, leaving everything else untouched.
+3. ``export_annotated_copy`` — write the same result to a copy, never touching
    the source file.
-3. ``read_reader_annotations`` — read Reader-marked annotations back into
+4. ``read_reader_annotations`` — read Reader-marked annotations back into
    annotation-shaped dicts so a PDF that already carries them can re-link.
+
+``SessionBackupPolicy`` paces source-PDF backups: one per book open (plus a
+fresh one whenever the file changed externally), not one per write.
 
 Reader annotations are marked with the ``/NM`` name field using the prefix
 ``guided-reader-`` followed by the durable annotation id. Annotations from
@@ -247,6 +252,30 @@ class PdfAnnotationSync:
                 if temporary.exists():
                     temporary.unlink()
 
+    def apply_changes(self, pdf_path, upserts=(), deletions=()) -> SyncReport:
+        """增量写回：只处理涉及的批注，其他注释（含第三方工具的）原样保留。
+
+        - ``upserts``：按 id 定位——PDF 里已有同名 ``/NM`` 标记则先移除旧条目
+          再重建（原地更新）；没有则直接追加（新建场景，天然幂等不会重复）。
+        - ``deletions``：按 id 精确移除；找不到当作已删，不算失败。
+
+        整个过程仍在临时文件上完成并原子替换，任何一条构建失败只会进
+        ``skipped``，不影响其余批注和原文件。需要整书对齐（外部改过 PDF、
+        首次生成副本）时仍走 :meth:`write_annotations` 全量同步。
+        """
+        with self._lock:
+            pdf_path = Path(pdf_path)
+            temporary = pdf_path.with_name(f"{pdf_path.name}.tmp-{os.getpid()}")
+            try:
+                report = self._render_changes(
+                    pdf_path, list(upserts), list(deletions), temporary
+                )
+                os.replace(temporary, pdf_path)
+                return report
+            finally:
+                if temporary.exists():
+                    temporary.unlink()
+
     def backup_pdf(self, pdf_path, backup_dir, keep: int = 3) -> Path:
         """Copy the current PDF into ``backup_dir`` and keep the newest ``keep`` backups."""
         if keep < 1:
@@ -350,6 +379,96 @@ class PdfAnnotationSync:
                     parent_id = getattr(annot.get("/Parent"), "idnum", None)
                     if parent_id is not None and (
                         parent_id in doomed_ids or parent_id not in present_ids
+                    ):
+                        continue
+                kept.append(reference)
+            if len(kept) != len(entries):
+                if kept:
+                    page[NameObject("/Annots")] = ArrayObject(kept)
+                else:
+                    del page[NameObject("/Annots")]
+        return removed
+
+    def _render_changes(self, pdf_path: Path, upserts, deletions, out_path: Path) -> SyncReport:
+        writer = PdfWriter(clone_from=str(pdf_path))
+        existing = self._existing_marker_ids(writer)
+        upsert_ids = {a.get("id") for a in upserts if a.get("id")}
+        doomed = {d for d in deletions if d} & existing
+        doomed |= upsert_ids & existing  # 更新 = 先移除旧条目
+        report = SyncReport(removed=self._prune_by_ids(writer, doomed))
+        page_count = len(writer.pages)
+        for annotation in upserts:
+            page_index = annotation.get("pdf_page_index")
+            if not isinstance(page_index, int) or not 0 <= page_index < page_count:
+                report.skipped.append({"id": annotation.get("id"), "reason": "PAGE_OUT_OF_RANGE"})
+                continue
+            width, height, rotation = self._page_geometry(writer.pages[page_index])
+            built = self._build_annotation(annotation, width, height, rotation, writer)
+            if built is None:
+                report.skipped.append({"id": annotation.get("id"), "reason": "NOT_RENDERABLE"})
+                continue
+            try:
+                self._add_with_popup(writer, page_index, annotation, built)
+            except Exception:
+                report.skipped.append({"id": annotation.get("id"), "reason": "WRITE_FAILED"})
+                continue
+            report.written += 1
+        with open(out_path, "wb") as stream:
+            writer.write(stream)
+        writer.close()
+        return report
+
+    @staticmethod
+    def _existing_marker_ids(writer) -> set:
+        """收集文档里所有 Reader 标记的批注 id。"""
+        ids = set()
+        for page in writer.pages:
+            annots = page.get("/Annots")
+            if not annots:
+                continue
+            annots = annots.get_object() if hasattr(annots, "get_object") else annots
+            for reference in annots:
+                marker = reference.get_object().get("/NM")
+                if marker is not None and str(marker).startswith(READER_MARKER_PREFIX):
+                    ids.add(str(marker)[len(READER_MARKER_PREFIX):])
+        return ids
+
+    @staticmethod
+    def _prune_by_ids(writer, doomed_ids) -> int:
+        """按批注 id 移除引用，并清理由此产生的孤儿弹窗。返回移除的条数。"""
+        if not doomed_ids:
+            return 0
+        removed = 0
+        for page in writer.pages:
+            annots = page.get("/Annots")
+            if not annots:
+                continue
+            annots = annots.get_object() if hasattr(annots, "get_object") else annots
+            entries = list(annots)
+            present_ids = {getattr(reference, "idnum", None) for reference in entries}
+            doomed_ref_ids = set()
+            for reference in entries:
+                marker = reference.get_object().get("/NM")
+                if marker is not None:
+                    annotation_id = str(marker)[len(READER_MARKER_PREFIX):]
+                    if annotation_id in doomed_ids:
+                        doomed_ref_ids.add(getattr(reference, "idnum", None))
+            if not doomed_ref_ids:
+                continue
+            kept = []
+            for reference in entries:
+                annot = reference.get_object()
+                marker = annot.get("/NM")
+                if marker is not None:
+                    annotation_id = str(marker)[len(READER_MARKER_PREFIX):]
+                    if annotation_id in doomed_ids:
+                        removed += 1
+                        continue
+                # 父注释被删后 /Popup 会剩成孤儿空框，一并清除。
+                if str(annot.get("/Subtype", "")) == "/Popup":
+                    parent_id = getattr(annot.get("/Parent"), "idnum", None)
+                    if parent_id is not None and (
+                        parent_id in doomed_ref_ids or parent_id not in present_ids
                     ):
                         continue
                 kept.append(reference)
@@ -767,9 +886,51 @@ def _color_from_annot(annot) -> str | None:
     return None
 
 
+class SessionBackupPolicy:
+    """按"每次打开书后首次写回"的节奏备份源 PDF。
+
+    - ``on_book_open``：打开书时调用，使下一次写回前强制备份一次；
+    - ``before_write``：如果自上次成功写回后 PDF 未被改动（含我们自己的写回），
+      跳过备份；否则执行一次备份并返回备份路径；
+    - ``after_write``：记录写回后的 PDF mtime，作为"近期已备份"的凭据。
+
+    外部工具改动过 PDF（mtime 变化）时也会重新备份，保证备份始终能
+    回退到本次写回之前的状态。
+    """
+
+    def __init__(self, sync: PdfAnnotationSync, backup_dir):
+        self._sync = sync
+        self._backup_dir = Path(backup_dir)
+        self._lock = threading.Lock()
+        self._settled = {}  # revision_id -> 我们上次写回后的 PDF mtime_ns
+
+    def on_book_open(self, revision_id: str) -> None:
+        with self._lock:
+            self._settled.pop(revision_id, None)
+
+    def before_write(self, revision_id: str, pdf_path) -> Path | None:
+        try:
+            mtime = Path(pdf_path).stat().st_mtime_ns
+        except OSError:
+            return None
+        with self._lock:
+            if self._settled.get(revision_id) == mtime:
+                return None
+        return self._sync.backup_pdf(pdf_path, self._backup_dir)
+
+    def after_write(self, revision_id: str, pdf_path) -> None:
+        try:
+            mtime = Path(pdf_path).stat().st_mtime_ns
+        except OSError:
+            return
+        with self._lock:
+            self._settled[revision_id] = mtime
+
+
 __all__ = [
     "AnnotationSyncConfig",
     "PdfAnnotationSync",
     "READER_MARKER_PREFIX",
+    "SessionBackupPolicy",
     "SyncReport",
 ]

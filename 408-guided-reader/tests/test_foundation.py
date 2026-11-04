@@ -497,3 +497,47 @@ def test_parallel_ocr_serializes_pdfium_rendering(service, monkeypatch):
     assert [result[0] for result in results] == ["OCR", "OCR"]
     assert peak == 1
     assert active == 0
+
+
+def test_engine_instance_is_shared_across_worker_threads(service):
+    """两个准备 worker 只能有一个引擎实例。
+
+    内置引擎一个实例就是一个常驻子进程（实测 381MB），按线程各造一个等于
+    内存翻倍；引擎内部本来就是多线程推理，多开只会抢 CPU。
+    """
+    built = []
+
+    class CountingEngine(FixedEngine):
+        def __init__(self):
+            super().__init__()
+            built.append(self)
+
+    foundation = FoundationService(
+        service, FoundationRepository(service.database), CountingEngine
+    )
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        engines = list(executor.map(lambda _: foundation._engine(), range(2)))
+    assert len(built) == 1
+    assert engines[0] is engines[1]
+
+
+def test_engine_instance_is_shared_across_worker_threads(service):
+    """两个准备 worker 只能有一个引擎实例。
+
+    内置引擎一个实例就是一个常驻子进程（实测 381MB），按线程各造一个等于
+    内存翻倍；引擎内部本来就是多线程推理，多开只会抢 CPU。
+    """
+    built = []
+
+    class CountingEngine(FixedEngine):
+        def __init__(self):
+            super().__init__()
+            built.append(self)
+
+    foundation = FoundationService(
+        service, FoundationRepository(service.database), CountingEngine
+    )
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        engines = list(executor.map(lambda _: foundation._engine(), range(2)))
+    assert len(built) == 1
+    assert engines[0] is engines[1]

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<title>阅读尺</title>
+<style>
+  :root {
+    --lt-bg: #1b1b1f;
+    --lt-panel: #24242a;
+    --lt-border: #3a3a44;
+    --lt-text: #e6e6ea;
+    --lt-muted: #9a9aa6;
+    --lt-accent: #f2c14e;
+  }
+  html[data-theme="light"] {
+    --lt-bg: #faf8f3;
+    --lt-panel: #ffffff;
+    --lt-border: #ddd6c9;
+    --lt-text: #23201b;
+    --lt-muted: #6d675c;
+    --lt-accent: #b98b1e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 26px 22px 46px;
+    background: var(--lt-bg); color: var(--lt-text);
+    font-family: "Microsoft YaHei", "PingFang SC", -apple-system, sans-serif;
+    font-size: 14px; line-height: 1.75;
+  }
+  .wrap { max-width: 560px; margin: 0 auto; }
+  h1 { font-size: 19px; font-weight: 600; margin: 0 0 6px; }
+  .sub { color: var(--lt-muted); font-size: 13px; margin: 0 0 22px; }
+  .demo {
+    position: relative; height: 132px; margin-bottom: 20px; overflow: hidden;
+    background: var(--lt-panel); border: 1px solid var(--lt-border); border-radius: 10px;
+  }
+  .demo p { margin: 0; padding: 10px 16px 10px 66px; font-size: 13px; color: var(--lt-muted); }
+  .demo .band {
+    position: absolute; left: 46px; right: 10px; top: 56px; height: 34px;
+    background: color-mix(in srgb, var(--lt-accent) 17%, transparent);
+    border-top: 1px solid color-mix(in srgb, var(--lt-accent) 55%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--lt-accent) 55%, transparent);
+  }
+  .demo .rail { position: absolute; left: 36px; top: 14px; bottom: 14px; width: 2px; background: color-mix(in srgb, var(--lt-accent) 35%, transparent); }
+  .demo .knob {
+    position: absolute; left: 24px; top: 47px; width: 24px; height: 30px; border-radius: 13px;
+    background: var(--lt-panel); border: 1px solid color-mix(in srgb, var(--lt-accent) 65%, transparent);
+  }
+  ol { margin: 0; padding-left: 20px; }
+  li { margin-bottom: 7px; }
+  .note { margin-top: 20px; padding: 12px 14px; font-size: 13px; color: var(--lt-muted);
+          background: var(--lt-panel); border: 1px solid var(--lt-border); border-radius: 9px; }
+  kbd { padding: 1px 5px; font-size: 12px; background: var(--lt-panel); border: 1px solid var(--lt-border); border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>阅读尺</h1>
+  <p class="sub">打开 PDF 时自动浮在正文上，把视线按在同一行里。</p>
+
+  <div class="demo" aria-hidden="true">
+    <p>阳气者，若天与日，失其所则折寿而不彰。</p>
+    <p>故天运当以日光明，是故阳因而上，卫外者也。</p>
+    <div class="rail"></div><div class="band"></div><div class="knob"></div>
+  </div>
+
+  <ol>
+    <li>进入阅读器后，页面左侧会出现一条竖直滑轨和滑块。</li>
+    <li>按住滑块上下拖动，横尺跟着走；<b>尺带只做淡淡着色，不挡字、不挡选字和翻页</b>。</li>
+    <li>想暂时收起来：阅读器工具栏「···」→「阅读尺」；想彻底停用：设置 → 插件 → 阅读尺 → 停用。</li>
+  </ol>
+
+  <p class="note">尺带位置每次进入阅读器从屏幕中间偏上开始，拖动时以指针位置为准。它不读取你的书、不联网，只画这一条带子。</p>
+</div>
+<script>
+  const theme = new URLSearchParams(location.search).get("theme");
+  if (theme === "dark") document.documentElement.dataset.theme = "dark";
+  window.addEventListener("message", (event) => {
+    const data = event.data;
+    if (data && data.type === "lt-plugin-context" && data.theme) {
+      document.documentElement.dataset.theme = data.theme === "dark" ? "dark" : "light";
+    }
+  });
+</script>
+</body>
+</html>

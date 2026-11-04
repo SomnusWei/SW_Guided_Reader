@@ -21,7 +21,7 @@ marked.setOptions({
   renderer,
 });
 
-export function renderAssistantAnswer(element, rawAnswer) {
+export function renderAssistantAnswer(element, rawAnswer, citations = null) {
   const raw = String(rawAnswer ?? "");
   const bounded = Array.from(raw).slice(0, MAX_RENDER_CHARS).join("");
   const prepared = prepareMarkdownAndMath(bounded);
@@ -36,6 +36,11 @@ export function renderAssistantAnswer(element, rawAnswer) {
     FORBID_ATTR: ["href", "src", "srcset"],
   });
   annotateSourceText(clean, bounded);
+  // 出处 chip 必须在区间标注之后插入：annotateSourceText 只处理纯文本节点，
+  // 先插按钮会让它把 chip 当成可见文本去映射源码区间（映射全错）。
+  if (Array.isArray(citations) && citations.length) {
+    enhanceCitations(clean, citations);
+  }
   element.replaceChildren(clean);
   if (Array.from(raw).length > MAX_RENDER_CHARS) {
     const notice = document.createElement("p");
@@ -43,6 +48,64 @@ export function renderAssistantAnswer(element, rawAnswer) {
     notice.textContent = "回答过长，已限制本次渲染范围。";
     element.append(notice);
   }
+}
+
+const CITATION_PATTERN = /\[(\d{1,2})\]/g;
+
+function citationTitle(citation) {
+  const heading = String(citation?.heading || "").split(" > ").filter(Boolean).join(" · ");
+  const title = citation?.title ? `《${citation.title}》` : "";
+  return [title, heading].filter(Boolean).join(" · ") || "教材原文";
+}
+
+// 把回答里的 [1][2] 变成可点小标。chip 的文字保留方括号（textContent 与
+// 原文一致），否则摘录时 renderedSelectionToRaw 的"可见文本一致性"校验会失败，
+// 用户选一段带引用的回答就存不进笔记了。
+export function enhanceCitations(root, citations) {
+  const max = citations.length;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (!node.nodeValue || node.nodeValue.indexOf("[") < 0) return NodeFilter.FILTER_REJECT;
+      const parent = node.parentElement;
+      if (!parent) return NodeFilter.FILTER_REJECT;
+      if (parent.closest("code, pre, .katex, .assistant-citation")) return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+  const targets = [];
+  while (walker.nextNode()) targets.push(walker.currentNode);
+  let inserted = 0;
+  for (const node of targets) {
+    const text = node.nodeValue;
+    CITATION_PATTERN.lastIndex = 0;
+    const parts = [];
+    let last = 0;
+    let match;
+    while ((match = CITATION_PATTERN.exec(text))) {
+      const index = Number(match[1]);
+      if (index < 1 || index > max) continue;
+      if (match.index > last) parts.push(text.slice(last, match.index));
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "assistant-citation";
+      chip.dataset.citationIndex = String(index);
+      chip.dataset.chunkId = String(citations[index - 1]?.chunk_id ?? "");
+      chip.textContent = match[0];
+      chip.title = citationTitle(citations[index - 1]);
+      chip.setAttribute("aria-label", `查看出处 ${index}：${chip.title}`);
+      parts.push(chip);
+      last = match.index + match[0].length;
+      inserted += 1;
+    }
+    if (!parts.length) continue;
+    if (last < text.length) parts.push(text.slice(last));
+    const fragment = document.createDocumentFragment();
+    for (const part of parts) {
+      fragment.append(typeof part === "string" ? document.createTextNode(part) : part);
+    }
+    node.parentNode.replaceChild(fragment, node);
+  }
+  return inserted;
 }
 
 export function renderedSelectionToRaw(range, answerElement) {
@@ -413,17 +476,37 @@ function annotateSourceText(root, raw) {
   visit(root);
 }
 
+// 该 span 内可能混入引用 chip（<button>），所以不能再假设 firstChild 是文本节点。
+// chip 的 textContent 与原文的 "[n]" 完全一致，因此用 textContent 当文本源、
+// 用 Range 量偏移，映射结果与插入 chip 之前完全相同。
+function offsetWithin(element, container, offset) {
+  if (!element.contains(container)) return null;
+  const probe = document.createRange();
+  probe.selectNodeContents(element);
+  try {
+    if (container.nodeType === Node.TEXT_NODE) probe.setEnd(container, offset);
+    else probe.setEnd(container, offset);
+  } catch (error) {
+    return null;
+  }
+  return Array.from(probe.toString()).length;
+}
+
 function selectedMappedPart(range, element) {
-  const textNode = element.firstChild;
-  if (!textNode || textNode.nodeType !== Node.TEXT_NODE) return null;
-  const characters = Array.from(textNode.data);
+  const full = element.textContent || "";
+  if (!full) return null;
+  const characters = Array.from(full);
   let start = 0;
   let end = characters.length;
   if (element.contains(range.startContainer)) {
-    start = pointOffsetWithinText(textNode, range.startContainer, range.startOffset);
+    const found = offsetWithin(element, range.startContainer, range.startOffset);
+    if (found === null) return null;
+    start = found;
   }
   if (element.contains(range.endContainer)) {
-    end = pointOffsetWithinText(textNode, range.endContainer, range.endOffset);
+    const found = offsetWithin(element, range.endContainer, range.endOffset);
+    if (found === null) return null;
+    end = found;
   }
   if (end <= start) return null;
   const rawBase = Number(element.dataset.assistantSourceStart);
@@ -432,12 +515,6 @@ function selectedMappedPart(range, element) {
     rawStart: rawBase + start,
     rawEnd: rawBase + end,
   };
-}
-
-function pointOffsetWithinText(textNode, container, offset) {
-  if (container === textNode) return codePointLength(textNode.data.slice(0, offset));
-  if (container === textNode.parentElement) return offset === 0 ? 0 : Array.from(textNode.data).length;
-  return 0;
 }
 
 function trimMappedParts(parts) {

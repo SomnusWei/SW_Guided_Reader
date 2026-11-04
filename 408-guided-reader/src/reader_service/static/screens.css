@@ -608,32 +608,21 @@ body,button,input,select,textarea { font-family:var(--font-ui); }
 #library-home .library-folder-button:hover { background:var(--t-e0e9df);color:var(--t-345a43); }
 #library-home .library-folder-button:disabled { opacity:.55;cursor:default; }
 #library-home .book-cover.book-spine { width:64px;min-width:64px; }
-#library-home .book-cover.book-thumb { width:38px;min-width:38px;aspect-ratio:100/144;border-color:var(--t-dcdcd2); }
-#library-home .book-cover.book-thumb img { object-fit:cover; }
 
-#library-home .book-table { width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums; }
-#library-home .book-table th { padding:10px 12px;border-bottom:1px solid var(--t-cfcfc4);color:var(--muted);font-size:12px;font-weight:400;text-align:left;white-space:nowrap; }
-#library-home .book-table th.col-cover { width:56px; }
-#library-home .book-table th.col-pages,#library-home .book-table th.col-read { width:150px; }
-#library-home .book-table th.col-actions { width:150px;text-align:right; }
-#library-home .book-table td { padding:12px;border-bottom:1px solid var(--t-e3e3d9);vertical-align:middle; }
-#library-home .book-table .cell-cover { width:56px;padding-right:0; }
-#library-home .book-table .cell-title { min-width:0; }
-#library-home .book-table-title { display:block;font:500 15px/1.5 var(--font-ui);overflow-wrap:anywhere; }
-#library-home .book-table-note { display:block;margin-top:2px;color:var(--muted);font-size:12px;line-height:1.6; }
-#library-home .book-table-read { font-size:13px; }
-#library-home .book-table .cell-read { color:var(--ink); }
-#library-home .book-table .cell-actions { text-align:right;white-space:nowrap; }
-#library-home .book-table .cell-actions>* { display:inline-block;vertical-align:middle; }
-#library-home .book-open-inline { padding:4px 10px!important;border:1px solid var(--t-c4d0c4);background:var(--t-edf1e9);color:var(--t-345a43);font-size:12px; }
-#library-home .book-open-inline::after { content:none; }
-#library-home .book-table .book-more { margin-left:4px;opacity:.55; }
-#library-home .book-row:hover { background:color-mix(in srgb, var(--t-536d58) 2.5%, transparent); }
-#library-home .book-table .book-more-actions { text-align:left; }
-@media(max-width:760px) {
-  #library-home .book-table th.col-pages,#library-home .book-table td.cell-pages { display:none; }
-  #library-home .book-table th.col-read,#library-home .book-table td.cell-read { width:110px; }
-}
+#library-home .book-grid { display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:26px 18px; }
+#library-home .book-grid-cell { position:relative;display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0; }
+#library-home .book-cover.book-grid-cover { width:100%;min-width:0;aspect-ratio:100/144;border-color:var(--t-dcdcd2); }
+#library-home .book-cover.book-grid-cover img { object-fit:cover; }
+#library-home .book-grid-title { display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;padding:0;margin:0;border:0;background:transparent;color:var(--ink);font:500 13px/1.5 var(--font-ui);text-align:center;overflow-wrap:anywhere;cursor:pointer; }
+#library-home .book-grid-title:hover { color:var(--t-345a43);text-decoration:underline;text-underline-offset:3px; }
+#library-home .book-grid-title:focus-visible { outline:2px solid var(--t-9aaa9c);outline-offset:2px; }
+#library-home .book-grid-note { color:var(--muted);font-size:11px;line-height:1.5; }
+#library-home .book-grid-cell .book-more { position:absolute;top:6px;right:6px;opacity:0; }
+#library-home .book-grid-cell:is(:hover,:focus-within) .book-more,#library-home .book-grid-cell .book-more[open] { opacity:1; }
+#library-home .book-grid-cell .book-more summary { padding:6px 8px;background:color-mix(in srgb, var(--paper) 82%, transparent);border-radius:4px; }
+#library-home .book-grid-cell .book-more[open] { position:absolute;right:0;top:0;background:var(--paper);border:1px solid var(--line);z-index:6; }
+@media(max-width:1180px) { #library-home .book-grid { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+@media(max-width:860px) { #library-home .book-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
 
 /* Chapter lifecycle: local status without obscuring published learning content. */
 #book-overview .structure-lifecycle { position:relative;color:var(--ink);font:13px/1.6 var(--font-ui); }

@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "id": "anki",
+  "name": "Anki 制卡",
+  "version": "1.0.0",
+  "description": "把选中的正文做成 Anki 填空卡：Alt+Q 挖空，APP 内管理，导出 .apkg 直接导入 Anki。",
+  "author": "local",
+  "entry": "index.html",
+  "icon": "icon.svg",
+  "category": "记忆",
+  "surface": ["window", "selection"],
+  "menu": { "label": "Anki 制卡" },
+  "window": {
+    "width": 1120,
+    "height": 780,
+    "title": "Anki 制卡",
+    "resizable": true
+  },
+  "selection": {
+    "actions": [
+      {
+        "id": "make-card",
+        "label": "制卡",
+        "title": "把所选文字做成 Anki 填空卡",
+        "order": 55,
+        "accepts": ["text"],
+        "maxChars": 2000,
+        "stripPunctuation": false
+      }
+    ]
+  },
+  "permissions": ["anki:write"]
+}

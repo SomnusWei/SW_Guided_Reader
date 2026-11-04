@@ -30,6 +30,7 @@ from reader_service.annotation import (
     AnnotationService,
     AnnotationSyncConfig,
     PdfAnnotationSync,
+    SessionBackupPolicy,
 )
 from reader_service.assistant import AssistantService, AssistantStateError
 from reader_service.export_md import (
@@ -60,11 +61,15 @@ from reader_service.skills import (
     seed_skill_names,
 )
 from reader_service.skills.seed import directory_size
-from reader_service.foundation.umi_ocr import umi_availability
+from reader_service.foundation.ocr_backend import ocr_availability
 from reader_service.storage import ManagedPaths
 from reader_service.memory import LearningMemory
 from reader_service.settings_store import ReaderSettings, SettingsError
 from reader_service.notes import NotesService
+from reader_service.mindmap import MindMapConflict, MindMapNotFound, MindMapService
+from reader_service.anki import AnkiCardService, CardNotFound
+from reader_service.anki.apkg import ExportError as AnkiExportError
+from reader_service.textbooks import TextbookService
 from reader_service.visual_region import render_visual_region
 
 logger = logging.getLogger(__name__)
@@ -108,6 +113,7 @@ _SKILL_RESTORE = re.compile(r"^/api/skills/([^/]+)/restore$")
 _PLUGIN_ASSET = re.compile(r"^/plugins/([a-z][a-z0-9-]{1,31})/(.+)$")
 _PLUGIN_ITEM = re.compile(r"^/api/plugins/([a-z][a-z0-9-]{1,31})$")
 _PLUGIN_ENABLED = re.compile(r"^/api/plugins/([a-z][a-z0-9-]{1,31})/enabled$")
+_TEXTBOOK_CHUNK = re.compile(r"^/api/library/chunk/(\d+)$")
 MAX_PLUGIN_UPLOAD = 300 * 1024 * 1024
 
 # 自定义快捷键：动作 → 组合键字符串（如 "Ctrl+Alt+H"），空值=未绑定
@@ -238,6 +244,19 @@ _NOTES_EXPORT = re.compile(r"^/api/notes/export$")
 _NOTE_EXPORT = re.compile(r"^/api/notes/([0-9a-f-]+)/export$")
 _NOTE_ITEM = re.compile(r"^/api/notes/([0-9a-f-]+)$")
 _BOOK = re.compile(r"^/api/books/([0-9a-f-]+)$")
+# 思维导图（迁移 33）：图 / 节点 / 批量导入 / 引用状态
+_MINDMAPS = re.compile(r"^/api/mindmaps$")
+_MINDMAP_ITEM = re.compile(r"^/api/mindmaps/([0-9a-f-]+)$")
+_MINDMAP_NODES = re.compile(r"^/api/mindmaps/([0-9a-f-]+)/nodes$")
+_MINDMAP_NODE = re.compile(r"^/api/mindmaps/([0-9a-f-]+)/nodes/([0-9a-f-]+)$")
+_MINDMAP_BATCH = re.compile(r"^/api/mindmaps/([0-9a-f-]+)/batch$")
+_MINDMAP_REFS_STATE = re.compile(r"^/api/mindmaps/([0-9a-f-]+)/refs/state$")
+_MINDMAP_RESTORE = re.compile(r"^/api/mindmaps/([0-9a-f-]+)/restore$")
+_MINDMAP_EXPORT = re.compile(r"^/api/mindmaps/([0-9a-f-]+)/export$")
+# Anki 制卡（迁移 34）：卡片 CRUD + apkg 导出
+_ANKI_CARDS = re.compile(r"^/api/anki/cards$")
+_ANKI_CARD = re.compile(r"^/api/anki/cards/([0-9a-f-]+)$")
+_ANKI_EXPORT = re.compile(r"^/api/anki/export$")
 _SESSION_COOKIE = "reader_launch"
 
 
@@ -266,8 +285,11 @@ def handler_factory(
     skills: SkillRegistry | None = None,
     exporter: MarkdownExporter | None = None,
     notes: NotesService | None = None,
+    mindmaps: MindMapService | None = None,
+    anki: AnkiCardService | None = None,
     plugins: PluginRegistry | None = None,
     seed_source: str | None = None,
+    textbooks: TextbookService | None = None,
 ) -> Callable[..., BaseHTTPRequestHandler]:
     library_mounts = LibraryMount(skills.data_dir) if skills is not None else None
     static_root = Path(__file__).with_name("static")
@@ -294,6 +316,11 @@ def handler_factory(
         root.joinpath("node_modules", "katex", "dist"),
         bundled_vendor.joinpath("katex"),
     )
+    # 笔记编辑器三件套（CodeMirror 6 / highlight.js / mermaid）：仓库构建脚本
+    # tools/build-editor-vendor.mjs 产出单文件 ESM，随包分发在 static/vendor/ 下。
+    codemirror_root = bundled_vendor.joinpath("codemirror")
+    highlight_root = bundled_vendor.joinpath("highlight")
+    mermaid_root = bundled_vendor.joinpath("mermaid")
     memory = LearningMemory(service.database)
     # 测试里的假 service 没有 paths；设置文件就落在临时目录，不影响被测行为。
     settings_root = getattr(getattr(service, "paths", None), "root", None) or Path(
@@ -302,6 +329,72 @@ def handler_factory(
     reader_settings = ReaderSettings(settings_root)
     # The settings route replaces the frozen config; handlers share this slot.
     sync_state = {"config": annotation_sync or AnnotationSyncConfig()}
+
+    # 增量写回：备份节奏（每次打开书后首次写回备份一次）+ 500ms 防抖合并。
+    sync_backup_policy = None
+    if pdf_sync is not None:
+        try:
+            backup_dir = service.paths.resolve("annotation-backups")
+        except AttributeError:
+            backup_dir = Path(tempfile.gettempdir()) / "learningtools-annotation-backups"
+        sync_backup_policy = SessionBackupPolicy(pdf_sync, backup_dir)
+
+    def _run_annotation_sync(revision_id: str, ops: dict) -> None:
+        """防抖窗口到期后的增量写回；任何失败自动降级全量，保证最终一致。"""
+        config = sync_state["config"]
+        try:
+            if any(op == _OP_FULL for op in ops.values()):
+                sync_annotations_to_pdf(
+                    service, annotations, pdf_sync, revision_id, config, sync_backup_policy
+                )
+                return
+            pdf_path = service.pdf_path(revision_id)
+            if config.target == "copy":
+                target_dir = service.paths.resolve("annotated")
+                target_dir.mkdir(parents=True, exist_ok=True)
+                destination = target_dir / f"{pdf_path.stem}-annotated.pdf"
+                if not destination.exists():
+                    # 副本还没生成过：先做一次全量导出，之后的增改删再走增量。
+                    sync_annotations_to_pdf(
+                        service, annotations, pdf_sync, revision_id, config,
+                        sync_backup_policy,
+                    )
+                    return
+                target_path, is_source = destination, False
+            else:
+                target_path, is_source = pdf_path, True
+                if sync_backup_policy is not None:
+                    sync_backup_policy.before_write(revision_id, pdf_path)
+            upserts, deletions = [], []
+            for annotation_id, op in ops.items():
+                if op == _OP_DELETE:
+                    deletions.append(annotation_id)
+                    continue
+                try:
+                    upserts.append(annotations.get(revision_id, annotation_id))
+                except LookupError:
+                    deletions.append(annotation_id)  # 窗口内先建后删
+            pdf_sync.apply_changes(target_path, upserts, deletions)
+            if is_source and sync_backup_policy is not None:
+                sync_backup_policy.after_write(revision_id, pdf_path)
+        except Exception:
+            logger.warning(
+                "批注增量写回 PDF 失败，改走全量同步：revision=%s",
+                revision_id,
+                exc_info=True,
+            )
+            try:
+                sync_annotations_to_pdf(
+                    service, annotations, pdf_sync, revision_id, config, sync_backup_policy
+                )
+            except Exception:
+                logger.warning(
+                    "批注全量写回也失败，已保留数据库结果：revision=%s",
+                    revision_id,
+                    exc_info=True,
+                )
+
+    sync_debouncer = AnnotationSyncDebouncer(SYNC_DEBOUNCE_SECONDS, _run_annotation_sync)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "GuidedReader/0.1"
@@ -410,6 +503,9 @@ def handler_factory(
                 except (LookupError, ValueError) as exc:
                     self._json(HTTPStatus.BAD_REQUEST, {'error': str(exc)})
                     return
+                # 打开书：重置备份节奏，本次打开后的首次写回前会备份一次。
+                if sync_backup_policy is not None:
+                    sync_backup_policy.on_book_open(context_match[1])
                 self._json(HTTPStatus.OK, result)
                 return
             if _NOTES_EXPORT.fullmatch(parsed.path):
@@ -461,6 +557,73 @@ def handler_factory(
                     return
                 self._json(HTTPStatus.OK, {"books": service.list_books()})
                 return
+            if _MINDMAPS.fullmatch(parsed.path):
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                params = parse_qs(parsed.query, keep_blank_values=True)
+                try:
+                    result = mindmaps.list_graphs(_first(params, "revision_id") or None)
+                except ValueError as exc:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                self._json(HTTPStatus.OK, result)
+                return
+            mindmap_item = _MINDMAP_ITEM.fullmatch(parsed.path)
+            if mindmap_item:
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                try:
+                    self._json(HTTPStatus.OK, mindmaps.get(mindmap_item.group(1)))
+                except (MindMapNotFound, LookupError) as exc:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                return
+            mindmap_refs = _MINDMAP_REFS_STATE.fullmatch(parsed.path)
+            if mindmap_refs:
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                try:
+                    self._json(HTTPStatus.OK, mindmaps.refs_state(mindmap_refs.group(1)))
+                except (MindMapNotFound, LookupError) as exc:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                return
+            mindmap_export = _MINDMAP_EXPORT.fullmatch(parsed.path)
+            if mindmap_export:
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                try:
+                    content, filename = mindmaps.export_markdown(mindmap_export.group(1))
+                except (MindMapNotFound, LookupError) as exc:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                    return
+                self._markdown_deliver(
+                    content, filename, parse_qs(parsed.query, keep_blank_values=True)
+                )
+                return
+            anki_cards = _ANKI_CARDS.fullmatch(parsed.path)
+            if anki_cards:
+                if not self._authorized() or not self._anki_ready():
+                    return
+                params = parse_qs(parsed.query, keep_blank_values=True)
+                try:
+                    result = anki.list_cards(
+                        revision_id=_first(params, "revision_id") or None,
+                        q=_first(params, "q") or None,
+                        deck=_first(params, "deck") or None,
+                    )
+                except ValueError as exc:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                self._json(HTTPStatus.OK, result)
+                return
+            anki_card = _ANKI_CARD.fullmatch(parsed.path)
+            if anki_card:
+                if not self._authorized() or not self._anki_ready():
+                    return
+                try:
+                    self._json(HTTPStatus.OK, {"card": anki.get(anki_card.group(1))})
+                except (CardNotFound, LookupError) as exc:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                return
             if parsed.path == "/api/providers":
                 if not self._authorized():
                     return
@@ -502,12 +665,58 @@ def handler_factory(
                 actions = plugins.selection_actions() if plugins is not None else []
                 self._json(HTTPStatus.OK, {"actions": actions})
                 return
+            if parsed.path == "/api/library/index":
+                # 2.1 教材检索：索引状态 + 构建进度（前端 1s 轮询这一个接口）
+                if not self._authorized():
+                    return
+                if textbooks is None:
+                    self._json(HTTPStatus.SERVICE_UNAVAILABLE, {
+                        "code": "TEXTBOOKS_UNAVAILABLE", "error": "教材检索服务不可用。"
+                    })
+                    return
+                self._json(HTTPStatus.OK, textbooks.stats())
+                return
+            if parsed.path == "/api/library/index/candidates":
+                if not self._authorized():
+                    return
+                if textbooks is None:
+                    self._json(HTTPStatus.SERVICE_UNAVAILABLE, {
+                        "code": "TEXTBOOKS_UNAVAILABLE", "error": "教材检索服务不可用。"
+                    })
+                    return
+                self._json(HTTPStatus.OK, textbooks.candidates())
+                return
+            chunk_match = _TEXTBOOK_CHUNK.fullmatch(parsed.path)
+            if chunk_match:
+                # 出处面板点开时按需取原文（回答里只带元数据，不带 500 字正文）
+                if not self._authorized():
+                    return
+                if textbooks is None:
+                    self._json(HTTPStatus.SERVICE_UNAVAILABLE, {
+                        "code": "TEXTBOOKS_UNAVAILABLE", "error": "教材检索服务不可用。"
+                    })
+                    return
+                try:
+                    chunk = textbooks.chunk_detail(int(chunk_match.group(1)))
+                except SettingsError as exc:
+                    # 索引在这之间被清理/重建了：按"取不到"处理，别抛 500
+                    self._json(HTTPStatus.NOT_FOUND, {
+                        "code": "INDEX_MISSING", "error": str(exc)
+                    })
+                    return
+                except LookupError as exc:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                    return
+                self._json(HTTPStatus.OK, {"chunk": chunk})
+                return
             if parsed.path == "/api/settings/appearance":
                 if not self._authorized():
                     return
                 self._json(HTTPStatus.OK, {
                     "theme": reader_settings.theme(),
                     "themes": ["light", "dark", "system"],
+                    "library_view": reader_settings.library_view(),
+                    "library_views": ["grid", "list"],
                 })
                 return
             if parsed.path == "/api/settings/library/migrate":
@@ -541,9 +750,13 @@ def handler_factory(
                 if not self._authorized():
                     return
                 try:
-                    probe = umi_availability()
+                    probe = ocr_availability()
                 except Exception as exc:  # 探测失败不该让设置页打不开
-                    probe = {"backend": "umi-ocr", "available": False, "error": str(exc)}
+                    probe = {
+                        "backend": "unknown",
+                        "available": False,
+                        "error": str(exc),
+                    }
                 self._json(HTTPStatus.OK, {
                     **probe,
                     "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -786,7 +999,7 @@ def handler_factory(
                 self._json(HTTPStatus.OK, {
                     "pages": statuses,
                     "jobs": counts,
-                    "ocr": umi_availability(),
+                    "ocr": ocr_availability(),
                 })
                 return
             match = _REVISION_OVERLAY.fullmatch(parsed.path)
@@ -851,6 +1064,9 @@ def handler_factory(
                     "/vendor/purify.es.mjs": dompurify_root.joinpath("purify.es.mjs"),
                     "/vendor/katex.mjs": katex_root.joinpath("katex.mjs"),
                     "/vendor/katex.css": katex_root.joinpath("katex.css"),
+                    "/vendor/codemirror/codemirror.esm.js": codemirror_root.joinpath("codemirror.esm.js"),
+                    "/vendor/highlight/highlight.esm.js": highlight_root.joinpath("highlight.esm.js"),
+                    "/vendor/mermaid/mermaid.esm.js": mermaid_root.joinpath("mermaid.esm.js"),
                 }.get(parsed.path)
                 if parsed.path.startswith("/vendor/pdfjs/"):
                     # Expose only flat PDF.js asset directories from this installed
@@ -914,6 +1130,93 @@ def handler_factory(
 
         def do_POST(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
+            if parsed.path == "/api/mindmaps":
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                try:
+                    payload = self._read_json()
+                    unknown = set(payload) - {
+                        "title", "scope", "book_source_revision_id",
+                        "chapter_key", "chapter_title",
+                    }
+                    if unknown:
+                        raise ValueError("导图包含无法识别的字段。")
+                    result = mindmaps.create(
+                        title=payload.get("title"),
+                        scope=payload.get("scope"),
+                        book_source_revision_id=payload.get("book_source_revision_id"),
+                        chapter_key=payload.get("chapter_key"),
+                        chapter_title=payload.get("chapter_title"),
+                    )
+                except (TypeError, ValueError, LookupError, MindMapConflict) as exc:
+                    self._mindmap_error(exc)
+                    return
+                self._json(HTTPStatus.CREATED, result)
+                return
+            mindmap_nodes = _MINDMAP_NODES.fullmatch(parsed.path)
+            if mindmap_nodes:
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                try:
+                    payload = self._read_json()
+                    unknown = set(payload) - {
+                        "parent_id", "after_id", "text", "color", "collapsed", "expected_rev",
+                    }
+                    if unknown:
+                        raise ValueError("节点包含无法识别的字段。")
+                    result = mindmaps.create_node(
+                        mindmap_nodes.group(1),
+                        parent_id=payload.get("parent_id"),
+                        after_id=payload.get("after_id"),
+                        text=payload.get("text"),
+                        color=payload.get("color"),
+                        collapsed=payload.get("collapsed"),
+                        expected_rev=payload.get("expected_rev"),
+                    )
+                except (TypeError, ValueError, LookupError, MindMapConflict) as exc:
+                    self._mindmap_error(exc)
+                    return
+                self._json(HTTPStatus.CREATED, result)
+                return
+            mindmap_batch = _MINDMAP_BATCH.fullmatch(parsed.path)
+            if mindmap_batch:
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                try:
+                    payload = self._read_json(limit=512 * 1024)
+                    unknown = set(payload) - {"nodes", "expected_rev", "replace"}
+                    if unknown:
+                        raise ValueError("批量导入包含无法识别的字段。")
+                    result = mindmaps.batch(
+                        mindmap_batch.group(1),
+                        nodes=payload.get("nodes") or [],
+                        expected_rev=payload.get("expected_rev"),
+                        replace=bool(payload.get("replace")),
+                    )
+                except (TypeError, ValueError, LookupError, MindMapConflict) as exc:
+                    self._mindmap_error(exc)
+                    return
+                self._json(HTTPStatus.CREATED, result)
+                return
+            mindmap_restore = _MINDMAP_RESTORE.fullmatch(parsed.path)
+            if mindmap_restore:
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                try:
+                    payload = self._read_json(limit=4 * 1024 * 1024)
+                    unknown = set(payload) - {"nodes", "expected_rev"}
+                    if unknown:
+                        raise ValueError("恢复请求包含无法识别的字段。")
+                    result = mindmaps.restore(
+                        mindmap_restore.group(1),
+                        nodes=payload.get("nodes") or [],
+                        expected_rev=payload.get("expected_rev"),
+                    )
+                except (TypeError, ValueError, LookupError, MindMapConflict) as exc:
+                    self._mindmap_error(exc)
+                    return
+                self._json(HTTPStatus.OK, result)
+                return
             if parsed.path == "/api/notes":
                 if not self._authorized() or not self._notes_ready():
                     return
@@ -935,6 +1238,135 @@ def handler_factory(
                     self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                     return
                 self._json(HTTPStatus.CREATED, {"note": note})
+                return
+            if parsed.path == "/api/anki/cards":
+                if not self._authorized() or not self._anki_ready():
+                    return
+                try:
+                    payload = self._read_json()
+                    unknown = set(payload) - {
+                        "book_source_revision_id", "text", "extra", "tags", "deck_name",
+                    }
+                    if unknown:
+                        raise ValueError("卡片包含无法识别的字段。")
+                    result = anki.create(
+                        revision_id=payload.get("book_source_revision_id"),
+                        text=payload.get("text"),
+                        extra=payload.get("extra"),
+                        tags=payload.get("tags"),
+                        deck_name=payload.get("deck_name"),
+                    )
+                except (TypeError, ValueError) as exc:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                except (CardNotFound, LookupError) as exc:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                    return
+                self._json(HTTPStatus.CREATED, {"card": result})
+                return
+            if _ANKI_EXPORT.fullmatch(parsed.path):
+                if not self._authorized() or not self._anki_ready():
+                    return
+                try:
+                    payload = self._read_json(limit=2 * 1024 * 1024)
+                    unknown = set(payload) - {"card_ids", "deck_name", "filename"}
+                    if unknown:
+                        raise ValueError("导出请求包含无法识别的字段。")
+                    data = anki.export(
+                        payload.get("card_ids"), payload.get("deck_name")
+                    )
+                except (TypeError, ValueError) as exc:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                except (CardNotFound, AnkiExportError) as exc:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                filename = str(payload.get("filename") or "anki-export.apkg")
+                # 只取 basename：服务端不认客户端塞进来的路径
+                filename = Path(filename.replace("\\", "/")).name or "anki-export.apkg"
+                if not filename.lower().endswith(".apkg"):
+                    filename += ".apkg"
+                self._apkg_deliver(data, filename)
+                return
+            if parsed.path == "/api/library/index/build":
+                # 建索引是后台任务：立刻返回 202，进度靠 GET /api/library/index 轮询
+                if not self._authorized():
+                    return
+                if textbooks is None:
+                    self._json(HTTPStatus.SERVICE_UNAVAILABLE, {
+                        "code": "TEXTBOOKS_UNAVAILABLE", "error": "教材检索服务不可用。"
+                    })
+                    return
+                try:
+                    payload = self._read_json() or {}
+                    scope = payload.get("scope") or textbooks.options().get("scope", "slim")
+                    if scope not in ("slim", "standard", "custom"):
+                        raise ValueError("索引范围只能是 slim / standard / custom。")
+                    custom = payload.get("custom_files")
+                    result = textbooks.start_build(
+                        scope,
+                        custom_files=custom if isinstance(custom, list) else None,
+                        incremental=not bool(payload.get("rebuild")),
+                    )
+                except (TypeError, ValueError, SettingsError) as exc:
+                    self._json(HTTPStatus.BAD_REQUEST, {"code": "INVALID_INDEX_REQUEST", "error": str(exc)})
+                    return
+                self._json(
+                    HTTPStatus.ACCEPTED if result.get("started") else HTTPStatus.CONFLICT,
+                    result,
+                )
+                return
+            if parsed.path == "/api/library/index/cancel":
+                if not self._authorized():
+                    return
+                if textbooks is None:
+                    self._json(HTTPStatus.SERVICE_UNAVAILABLE, {
+                        "code": "TEXTBOOKS_UNAVAILABLE", "error": "教材检索服务不可用。"
+                    })
+                    return
+                self._json(HTTPStatus.OK, textbooks.cancel_build())
+                return
+            if parsed.path == "/api/library/index/clean":
+                if not self._authorized():
+                    return
+                if textbooks is None:
+                    self._json(HTTPStatus.SERVICE_UNAVAILABLE, {
+                        "code": "TEXTBOOKS_UNAVAILABLE", "error": "教材检索服务不可用。"
+                    })
+                    return
+                self._json(HTTPStatus.OK, textbooks.clean())
+                return
+            if parsed.path == "/api/library/chunk/open":
+                # 「在资料库中打开」：用系统默认程序打开原 txt（定位不可控，前端会提示）
+                if not self._authorized():
+                    return
+                if textbooks is None:
+                    self._json(HTTPStatus.SERVICE_UNAVAILABLE, {
+                        "code": "TEXTBOOKS_UNAVAILABLE", "error": "教材检索服务不可用。"
+                    })
+                    return
+                try:
+                    payload = self._read_json() or {}
+                    info = textbooks.open_original(int(payload["chunk_id"]))
+                except SettingsError as exc:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                    return
+                except (KeyError, TypeError, ValueError) as exc:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                if not info.get("exists"):
+                    self._json(HTTPStatus.NOT_FOUND, {
+                        "code": "SOURCE_MISSING", "error": "教材原文件已不在磁盘上。", **info
+                    })
+                    return
+                try:
+                    os.startfile(info["path"])  # type: ignore[attr-defined]
+                except (AttributeError, OSError) as exc:
+                    self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {
+                        "code": "OPEN_FAILED", "error": f"无法打开原文件：{exc}", **info
+                    })
+                    return
+                self._json(HTTPStatus.OK, info)
                 return
             if parsed.path == "/api/library/open-folder":
                 # 在系统资源管理器中打开 PDF 实际存储文件夹（内容寻址 blobs 目录）。
@@ -1025,7 +1457,9 @@ def handler_factory(
                 # AI 笔记（整段解释 / 选区摘录）同样要能在 PDF 页面上看到标记：
                 # auto 模式下立即排队写回，manual 模式下由批注面板的「立即写回」处理。
                 if result.get("created"):
-                    pending = self._queue_annotation_pdf_sync(save_match.group(1))
+                    pending = self._queue_annotation_pdf_sync(
+                        save_match.group(1), result["annotation"]["id"], _OP_UPSERT
+                    )
                     if pending is not None:
                         result["pdf_sync"] = pending
                 self._json(
@@ -1119,6 +1553,17 @@ def handler_factory(
                             payload["reader_session_id"], ask_match.group(1), context,
                             payload.get("provider"), self._assistant_stream_event if streaming else None,
                             payload.get("continuation"), skill_record=skill_record,
+                        )
+                    elif payload.get("source_kind") == "FREE_CHAT":
+                        # 无选区自由对话：不需要 start/end，也不需要等页面准备完成。
+                        state = assistant.ask_free(
+                            payload["reader_session_id"], ask_match.group(1),
+                            int(payload["pdf_page_index"]),
+                            question=payload.get("question") or "",
+                            provider=payload.get("provider"),
+                            stream=self._assistant_stream_event if streaming else None,
+                            continuation=payload.get("continuation"),
+                            skill_record=skill_record,
                         )
                     else:
                         state = assistant.ask_selection(
@@ -1482,7 +1927,9 @@ def handler_factory(
                     self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
                     return
                 result = {"annotation": annotation}
-                pending = self._queue_annotation_pdf_sync(annotation_match.group(1))
+                pending = self._queue_annotation_pdf_sync(
+                    annotation_match.group(1), annotation["id"], _OP_UPSERT
+                )
                 if pending is not None:
                     result["pdf_sync"] = pending
                 self._json(HTTPStatus.CREATED, result)
@@ -1683,6 +2130,24 @@ def handler_factory(
 
         def do_PUT(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
+            if parsed.path == "/api/library/index/settings":
+                if not self._authorized():
+                    return
+                if textbooks is None:
+                    self._json(HTTPStatus.SERVICE_UNAVAILABLE, {
+                        "code": "TEXTBOOKS_UNAVAILABLE", "error": "教材检索服务不可用。"
+                    })
+                    return
+                try:
+                    payload = self._read_json()
+                    saved = textbooks.update_settings(payload)
+                except (TypeError, ValueError, SettingsError) as exc:
+                    self._json(HTTPStatus.BAD_REQUEST, {
+                        "code": "INVALID_TEXTBOOK_SETTINGS", "error": str(exc)
+                    })
+                    return
+                self._json(HTTPStatus.OK, {"settings": saved})
+                return
             if parsed.path == "/api/settings/library":
                 # §5.3：只改路径不迁移——已有文件原地不动，之后导入的书才落新目录
                 if not self._authorized():
@@ -1710,10 +2175,19 @@ def handler_factory(
                     return
                 try:
                     payload = self._read_json()
-                    theme = payload.get("theme")
-                    if not isinstance(theme, str):
-                        raise SettingsError("theme 必须是字符串。")
-                    saved = reader_settings.set_theme(theme.strip().lower())
+                    if not isinstance(payload, dict):
+                        raise SettingsError("设置内容格式不正确。")
+                    saved = {"theme": reader_settings.theme(), "library_view": reader_settings.library_view()}
+                    if "theme" in payload:
+                        theme = payload.get("theme")
+                        if not isinstance(theme, str):
+                            raise SettingsError("theme 必须是字符串。")
+                        saved["theme"] = reader_settings.set_theme(theme.strip().lower())
+                    if "library_view" in payload:
+                        view = payload.get("library_view")
+                        if not isinstance(view, str):
+                            raise SettingsError("library_view 必须是字符串。")
+                        saved["library_view"] = reader_settings.set_library_view(view.strip().lower())
                 except (TypeError, ValueError, SettingsError) as exc:
                     self._json(HTTPStatus.BAD_REQUEST, {
                         "code": "INVALID_APPEARANCE", "error": str(exc)
@@ -1724,7 +2198,7 @@ def handler_factory(
                         "code": "SETTINGS_NOT_SAVED", "error": f"设置未保存：{exc}"
                     })
                     return
-                self._json(HTTPStatus.OK, {"theme": saved})
+                self._json(HTTPStatus.OK, saved)
                 return
             if parsed.path == "/api/settings/shortcuts":
                 if not self._authorized():
@@ -1953,6 +2427,61 @@ def handler_factory(
 
         def do_PATCH(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
+            mindmap_node = _MINDMAP_NODE.fullmatch(parsed.path)
+            if mindmap_node:
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                try:
+                    payload = self._read_json()
+                    unknown = set(payload) - {
+                        "text", "collapsed", "color", "parent_id", "after_id", "expected_rev",
+                    }
+                    if unknown:
+                        raise ValueError("节点包含无法识别的字段。")
+                    changes = {
+                        key: payload[key]
+                        for key in ("text", "collapsed", "color", "parent_id", "after_id")
+                        if key in payload
+                    }
+                    result = mindmaps.update_node(
+                        mindmap_node.group(1),
+                        mindmap_node.group(2),
+                        expected_rev=payload.get("expected_rev"),
+                        **changes,
+                    )
+                except (TypeError, ValueError, LookupError, MindMapConflict) as exc:
+                    self._mindmap_error(exc)
+                    return
+                self._json(HTTPStatus.OK, result)
+                return
+            mindmap_item = _MINDMAP_ITEM.fullmatch(parsed.path)
+            if mindmap_item:
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                try:
+                    payload = self._read_json()
+                    unknown = set(payload) - {
+                        "title", "scope", "book_source_revision_id",
+                        "chapter_key", "chapter_title", "expected_rev",
+                    }
+                    if unknown:
+                        raise ValueError("导图包含无法识别的字段。")
+                    changes = {
+                        key: payload[key]
+                        for key in ("title", "scope", "book_source_revision_id",
+                                    "chapter_key", "chapter_title")
+                        if key in payload
+                    }
+                    result = mindmaps.update(
+                        mindmap_item.group(1),
+                        expected_rev=payload.get("expected_rev"),
+                        **changes,
+                    )
+                except (TypeError, ValueError, LookupError, MindMapConflict) as exc:
+                    self._mindmap_error(exc)
+                    return
+                self._json(HTTPStatus.OK, result)
+                return
             note_item = _NOTE_ITEM.fullmatch(parsed.path)
             if note_item:
                 if not self._authorized() or not self._notes_ready():
@@ -1972,6 +2501,26 @@ def handler_factory(
                     self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
                     return
                 self._json(HTTPStatus.OK, {"note": note})
+                return
+            anki_card = _ANKI_CARD.fullmatch(parsed.path)
+            if anki_card:
+                if not self._authorized() or not self._anki_ready():
+                    return
+                try:
+                    payload = self._read_json()
+                    changes = {
+                        key: payload[key]
+                        for key in ("text", "extra", "tags", "deck_name")
+                        if key in payload
+                    }
+                    result = anki.update(anki_card.group(1), **changes)
+                except (TypeError, ValueError) as exc:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                    return
+                except (CardNotFound, LookupError) as exc:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                    return
+                self._json(HTTPStatus.OK, {"card": result})
                 return
             annotation_match = _REVISION_ANNOTATION.fullmatch(parsed.path)
             if not annotation_match:
@@ -1999,7 +2548,9 @@ def handler_factory(
                 self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
                 return
             result = {"annotation": annotation}
-            pending = self._queue_annotation_pdf_sync(annotation_match.group(1))
+            pending = self._queue_annotation_pdf_sync(
+                annotation_match.group(1), annotation["id"], _OP_UPSERT
+            )
             if pending is not None:
                 result["pdf_sync"] = pending
             self._json(HTTPStatus.OK, result)
@@ -2027,6 +2578,35 @@ def handler_factory(
 
         def do_DELETE(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
+            mindmap_node = _MINDMAP_NODE.fullmatch(parsed.path)
+            if mindmap_node:
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                params = parse_qs(parsed.query, keep_blank_values=True)
+                try:
+                    expected = _first(params, "expected_rev")
+                    result = mindmaps.delete_node(
+                        mindmap_node.group(1),
+                        mindmap_node.group(2),
+                        expected_rev=int(expected) if expected else None,
+                    )
+                except (TypeError, ValueError, LookupError, MindMapConflict) as exc:
+                    self._mindmap_error(exc)
+                    return
+                self._json(HTTPStatus.OK, result)
+                return
+            mindmap_item = _MINDMAP_ITEM.fullmatch(parsed.path)
+            if mindmap_item:
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                try:
+                    mindmaps.delete(mindmap_item.group(1))
+                except (MindMapNotFound, LookupError) as exc:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                    return
+                self.send_response(HTTPStatus.NO_CONTENT)
+                self.end_headers()
+                return
             note_item = _NOTE_ITEM.fullmatch(parsed.path)
             if note_item:
                 if not self._authorized() or not self._notes_ready():
@@ -2034,6 +2614,18 @@ def handler_factory(
                 try:
                     notes.delete(note_item.group(1))
                 except LookupError as exc:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                    return
+                self.send_response(HTTPStatus.NO_CONTENT)
+                self.end_headers()
+                return
+            anki_card = _ANKI_CARD.fullmatch(parsed.path)
+            if anki_card:
+                if not self._authorized() or not self._anki_ready():
+                    return
+                try:
+                    anki.delete(anki_card.group(1))
+                except (CardNotFound, LookupError) as exc:
                     self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
                     return
                 self.send_response(HTTPStatus.NO_CONTENT)
@@ -2053,7 +2645,9 @@ def handler_factory(
                 except LookupError as exc:
                     self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
                     return
-                self._queue_annotation_pdf_sync(annotation_match.group(1))
+                self._queue_annotation_pdf_sync(
+                    annotation_match.group(1), annotation_match.group(2), _OP_DELETE
+                )
                 self.send_response(HTTPStatus.NO_CONTENT)
                 self.end_headers()
                 return
@@ -2321,33 +2915,24 @@ def handler_factory(
                 "saved": True, "filename": target.name, "path": str(target),
             })
 
-        def _queue_annotation_pdf_sync(self, revision_id: str) -> str | None:
-            """Write annotations back in the background when the switch is ``auto``."""
+        def _queue_annotation_pdf_sync(
+            self, revision_id: str, annotation_id: str | None = None, op: str = _OP_UPSERT
+        ) -> str | None:
+            """auto 模式下把本次批注变更并进防抖窗口，窗口到期后增量写回 PDF。
+
+            ``annotation_id`` 缺省（未知范围）时退化为全量对齐。
+            """
             config = sync_state["config"]
             if pdf_sync is None or annotations is None or config.mode != "auto":
                 return None
-            threading.Thread(
-                target=self._write_annotations_back,
-                args=(revision_id, config),
-                daemon=True,
-            ).start()
+            if annotation_id is None:
+                op = _OP_FULL
+            sync_debouncer.submit(revision_id, annotation_id, op)
             return "pending"
-
-        def _write_annotations_back(self, revision_id: str, config) -> None:
-            try:
-                self._sync_annotations_to_pdf(revision_id, config)
-            except Exception:
-                # A failed write-back must never change the annotation result.
-                logger.warning(
-                    "批注写回 PDF 失败，已保留数据库结果：revision=%s target=%s",
-                    revision_id,
-                    config.target,
-                    exc_info=True,
-                )
 
         def _sync_annotations_to_pdf(self, revision_id: str, config) -> dict:
             return sync_annotations_to_pdf(
-                service, annotations, pdf_sync, revision_id, config
+                service, annotations, pdf_sync, revision_id, config, sync_backup_policy
             )
 
         def _notes_ready(self) -> bool:
@@ -2357,6 +2942,73 @@ def handler_factory(
                 "code": "NOTES_UNAVAILABLE", "error": "笔记服务不可用。"
             })
             return False
+
+        def _mindmaps_ready(self) -> bool:
+            if mindmaps is not None:
+                return True
+            self._json(HTTPStatus.SERVICE_UNAVAILABLE, {
+                "code": "MINDMAPS_UNAVAILABLE", "error": "思维导图服务不可用。"
+            })
+            return False
+
+        def _mindmap_error(self, exc: Exception) -> None:
+            if isinstance(exc, MindMapConflict):
+                self._json(HTTPStatus.CONFLICT, {
+                    "code": "MINDMAP_CONFLICT",
+                    "error": str(exc),
+                    "current": exc.current,
+                })
+                return
+            if isinstance(exc, (MindMapNotFound, LookupError)):
+                self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                return
+            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+
+        def _anki_ready(self) -> bool:
+            if anki is not None:
+                return True
+            self._json(HTTPStatus.SERVICE_UNAVAILABLE, {
+                "code": "ANKI_UNAVAILABLE", "error": "Anki 制卡服务不可用。"
+            })
+            return False
+
+        def _apkg_deliver(self, data: bytes, filename: str) -> None:
+            """apkg 落盘三态，与 _markdown_deliver 的 dialog 分支同一口径：
+            系统另存为 → 用户确认落盘 / 用户取消 / 环境不支持回落「下载」。"""
+            cancelled = False
+            try:
+                chosen = ask_save_path(filename, title="导出 Anki 卡片")
+                cancelled = chosen is None
+            except DialogUnavailable:
+                chosen = None
+            except Exception:  # noqa: BLE001 - 对话框任何异常都走回落
+                chosen = None
+            if chosen is not None:
+                try:
+                    target = chosen if chosen.suffix else chosen.with_suffix(".apkg")
+                    target.write_bytes(data)
+                except OSError as exc:
+                    self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+                    return
+                self._json(HTTPStatus.OK, {
+                    "saved": True, "filename": target.name, "path": str(target),
+                })
+                return
+            if cancelled:
+                self._json(HTTPStatus.OK, {"saved": False, "cancelled": True})
+                return
+            try:
+                downloads = Path.home() / "Downloads"
+                if not downloads.is_dir():
+                    raise ValueError("未找到系统「下载」文件夹，无法保存导出文件。")
+                target = downloads / filename
+                target.write_bytes(data)
+            except (OSError, ValueError) as exc:
+                self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+                return
+            self._json(HTTPStatus.OK, {
+                "saved": True, "filename": target.name, "path": str(target),
+            })
 
         def _authorized(self) -> bool:
             supplied = self.headers.get("X-Reader-Token", "")
@@ -2377,9 +3029,9 @@ def handler_factory(
         def _token_matches(supplied: str) -> bool:
             return hmac.compare_digest(supplied.encode("utf-8"), token.encode("utf-8"))
 
-        def _read_json(self) -> dict:
+        def _read_json(self, limit: int = 64 * 1024) -> dict:
             length = int(self.headers.get("Content-Length", "0"))
-            if length <= 0 or length > 64 * 1024:
+            if length <= 0 or length > limit:
                 raise ValueError("Invalid JSON request size")
             value = json.loads(self.rfile.read(length))
             if not isinstance(value, dict):
@@ -2563,6 +3215,8 @@ def handler_factory(
             attr = f' data-theme-pref="{pref}"'
             if pref in ("light", "dark"):
                 attr += f' data-theme="{pref}"'
+            # 书库视图偏好也先注入：端口每次随机，localStorage 跨次启动不可靠。
+            attr += f' data-library-view="{reader_settings.library_view()}"'
             text = re.sub(r"<html\b([^>]*)>", lambda m: f"<html{m.group(1)}{attr}>", text, count=1)
             body = text.encode("utf-8")
             self.send_response(HTTPStatus.OK)
@@ -2734,14 +3388,73 @@ def provider_catalog() -> list[dict]:
     return catalog
 
 
+SYNC_DEBOUNCE_SECONDS = 0.5
+# ops 字典里 annotation_id 为 None 表示"范围未知"，直接整书全量对齐。
+_OP_UPSERT = "upsert"
+_OP_DELETE = "delete"
+_OP_FULL = "full"
+
+
+class AnnotationSyncDebouncer:
+    """把同一本书的连续写回请求合并进一个 500ms 窗口。
+
+    窗口内同一批注的多次操作只保留最后一次（后写覆盖先写），窗口结束时
+    以 ``{annotation_id: op}`` 的形式交给 ``runner`` 在后台线程执行一次。
+    """
+
+    def __init__(self, window: float, runner):
+        self._window = float(window)
+        self._runner = runner
+        self._lock = threading.Lock()
+        self._pending = {}  # revision_id -> {"timer": Timer | None, "ops": dict}
+
+    def submit(self, revision_id: str, annotation_id: str | None, op: str) -> None:
+        with self._lock:
+            entry = self._pending.setdefault(revision_id, {"timer": None, "ops": {}})
+            entry["ops"][annotation_id] = op
+            if entry["timer"] is not None:
+                entry["timer"].cancel()
+            timer = threading.Timer(self._window, self._fire, args=(revision_id,))
+            timer.daemon = True
+            entry["timer"] = timer
+        timer.start()
+
+    def pending(self, revision_id: str) -> bool:
+        with self._lock:
+            return revision_id in self._pending
+
+    def flush(self, revision_id: str) -> None:
+        """立即触发未决窗口（测试与关停用），同步等待执行完成。"""
+        with self._lock:
+            entry = self._pending.pop(revision_id, None)
+            if entry is not None and entry["timer"] is not None:
+                entry["timer"].cancel()
+        if entry and entry["ops"]:
+            self._runner(revision_id, entry["ops"])
+
+    def _fire(self, revision_id: str) -> None:
+        with self._lock:
+            entry = self._pending.pop(revision_id, None)
+        if entry and entry["ops"]:
+            try:
+                self._runner(revision_id, entry["ops"])
+            except Exception:
+                logger.exception("批注写回任务异常：revision=%s", revision_id)
+
+
 def sync_annotations_to_pdf(
     service: LibraryService,
     annotations: AnnotationService,
     pdf_sync: PdfAnnotationSync,
     revision_id: str,
     config: AnnotationSyncConfig,
+    backup_policy: SessionBackupPolicy | None = None,
 ) -> dict:
-    """Write durable annotations back into the PDF (source, or an annotated copy)."""
+    """Write durable annotations back into the PDF (source, or an annotated copy).
+
+    ``backup_policy`` 提供时按"每次打开书后首次写回"的节奏备份源 PDF；
+    未提供时保持旧行为（每次写回前都备份）。
+    """
     pdf_path = service.pdf_path(revision_id)
     values = annotations.list_all(revision_id)
     if config.target == "copy":
@@ -2750,8 +3463,13 @@ def sync_annotations_to_pdf(
         destination = target_dir / f"{pdf_path.stem}-annotated.pdf"
         report = pdf_sync.export_annotated_copy(pdf_path, values, destination)
     else:
-        pdf_sync.backup_pdf(pdf_path, service.paths.resolve("annotation-backups"))
+        if backup_policy is not None:
+            backup_policy.before_write(revision_id, pdf_path)
+        else:
+            pdf_sync.backup_pdf(pdf_path, service.paths.resolve("annotation-backups"))
         report = pdf_sync.write_annotations(pdf_path, values)
+        if backup_policy is not None:
+            backup_policy.after_write(revision_id, pdf_path)
         destination = pdf_path
     return {
         "target": config.target,

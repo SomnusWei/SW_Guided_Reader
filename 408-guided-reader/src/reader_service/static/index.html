@@ -27,10 +27,20 @@
       /* 禁用 WebView2 原生右键菜单：桌面外壳（Tauri）里右键点页面空白处会弹
          浏览器的「返回/刷新/另存为/检查」黑色菜单，打断阅读。注册在 window
          冒泡阶段（所有业务 handler 之后执行），只兜底没有自定义菜单处理的
-         区域，不影响摘录工具栏等应用内菜单；输入控件保留系统复制/粘贴菜单。 */
+         区域，不影响摘录工具栏等应用内菜单；输入控件保留系统复制/粘贴菜单。
+
+         例外：问 AI 面板（含追问输入框、回答区、框选原图弹窗）整块禁用，
+         包括输入控件。那块是"读书 → 提问"的连续操作区，右键冒出来的
+         「检查/重新加载」与阅读无关；复制粘贴仍有 Ctrl+C / Ctrl+V，
+         选区类操作走应用自己的工具栏。 */
       (function () {
+        var NO_NATIVE_MENU = "#assistant-panel, #assistant-region-dialog, #assistant-answer-actions";
         window.addEventListener("contextmenu", function (event) {
           var target = event.target;
+          if (target instanceof Element && target.closest(NO_NATIVE_MENU)) {
+            event.preventDefault();
+            return;
+          }
           if (target instanceof Element && target.closest("input, textarea, select")) return;
           if (target instanceof Element && target.isContentEditable) return;
           event.preventDefault();
@@ -91,7 +101,7 @@
           <button id="annotations-toggle" class="marks-toggle annotations-toggle" type="button" aria-expanded="false" aria-label="全书批注" title="全书批注"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v10l-6 6H4z"/><path d="M7 8h10M7 12h6"/></svg><span id="annotations-count" class="annotations-count" hidden>0</span></button>
           <button id="marks-toggle" class="marks-toggle" type="button" aria-expanded="false" aria-label="本页笔记与标记" title="笔记与标记"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4 3h16v12l-6 6H4z"/><path d="M14 21v-6h6M8 8h8M8 12h6"/></svg><span id="marks-count" class="marks-count" hidden>0</span></button>
           <button id="notes-toggle" class="marks-toggle notes-toggle" type="button" aria-expanded="false" aria-label="笔记" title="笔记（自动带入当前页）"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H17l3 3v14.5A1.5 1.5 0 0 1 18.5 22h-12A1.5 1.5 0 0 1 5 20.5z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></button>
-          <button id="assistant-toggle" class="assistant-toggle" type="button" aria-expanded="false" aria-label="继续解释" title="继续当前临时解释" hidden>继续解释</button>
+          <button id="assistant-toggle" class="assistant-toggle" type="button" aria-expanded="false" aria-label="问 AI" title="直接向 AI 提问，不必先选文字" hidden>问 AI</button>
           <div id="reader-more" class="reader-more">
             <button id="reader-more-toggle" type="button" aria-expanded="false" aria-controls="reader-more-menu" aria-label="更多阅读工具" title="更多阅读工具">···</button>
             <div id="reader-more-menu" class="reader-more-menu" role="group" aria-label="更多阅读工具">
@@ -215,7 +225,7 @@
           <span>已展开</span>
           <div id="assistant-child-list" class="assistant-child-list"></div>
         </section>
-        <p id="assistant-scope" class="assistant-scope">等待教材选区</p>
+        <p id="assistant-scope" class="assistant-scope">可以直接提问</p>
         <div id="assistant-region-preview" class="assistant-region-preview" aria-label="区域来源" hidden>
           <button id="assistant-region-thumbnail" type="button" aria-label="查看框选区域原图"><img id="assistant-region-image" alt="框选区域缩略图"></button>
           <div class="assistant-region-source"><span id="assistant-region-title"></span><span id="assistant-region-caption"></span></div>
@@ -228,8 +238,14 @@
           <button id="assistant-start" type="submit">发送</button>
           <p id="assistant-readiness" class="assistant-readiness" role="status" hidden></p>
         </form>
+        <form id="assistant-free-turn" class="assistant-first-turn assistant-free-turn" hidden>
+          <label class="sr-only" for="assistant-free-question">向 AI 提问</label>
+          <textarea id="assistant-free-question" maxlength="500" rows="2" placeholder="直接提问，或让所选技能做事；不必先选中文字"></textarea>
+          <button id="assistant-free-send" type="submit">发送</button>
+          <p id="assistant-free-hint" class="assistant-readiness" role="status" hidden></p>
+        </form>
         <div id="assistant-turns" class="assistant-turns" aria-live="polite"></div>
-        <p id="assistant-empty" class="assistant-empty">在原始 PDF 中选择文字，右键选择「问 AI」。</p>
+        <p id="assistant-empty" class="assistant-empty">直接提问即可；想让它解释某句原话时，先选中文字再问会更聚焦。</p>
         <form id="assistant-follow-up" class="assistant-follow-up" hidden>
           <label class="sr-only" for="assistant-question">继续追问</label>
           <textarea id="assistant-question" maxlength="500" rows="1" placeholder="继续追问，例如：为什么？"></textarea>
@@ -249,15 +265,26 @@
         </div>
       </div>
       <aside id="notes-panel" class="notes-panel" aria-label="笔记" hidden>
-        <div class="notes-panel-heading">
+        <div class="notes-panel-heading" id="notes-drag-head">
           <div class="notes-panel-title">
-            <strong>笔记</strong>
+            <strong>✎ 笔记</strong>
             <span id="notes-panel-context" class="notes-panel-context">当前页</span>
           </div>
-          <button id="notes-panel-close" type="button" aria-label="收起笔记" title="收起笔记">×</button>
+          <div class="notes-panel-tools">
+            <button id="notes-panel-pin" type="button" class="notes-pin" aria-pressed="false" aria-label="置顶笔记浮层" title="置顶：始终浮在阅读内容之上">📌</button>
+            <button id="notes-panel-close" type="button" aria-label="收起笔记" title="收起笔记">×</button>
+          </div>
         </div>
-        <p class="notes-panel-hint">新建的笔记会带上当前教材与页码。</p>
+        <p class="notes-panel-hint">拖动标题栏移动 · 拖边缘调整大小 · 新笔记自动带上当前教材与页码。</p>
         <iframe id="notes-frame" class="notes-frame" title="笔记" referrerpolicy="no-referrer"></iframe>
+        <span class="rz rz-n" data-dir="n"></span>
+        <span class="rz rz-s" data-dir="s"></span>
+        <span class="rz rz-e" data-dir="e"></span>
+        <span class="rz rz-w" data-dir="w"></span>
+        <span class="rz rz-ne" data-dir="ne"></span>
+        <span class="rz rz-nw" data-dir="nw"></span>
+        <span class="rz rz-se" data-dir="se"></span>
+        <span class="rz rz-sw" data-dir="sw"></span>
       </aside>
     </section>
       <div id="selection-actions" class="selection-actions" role="toolbar" aria-label="选区操作" hidden>
@@ -311,6 +338,24 @@
         <button id="plugin-dialog-close" class="plugin-dialog-close" type="button" aria-label="关闭插件">×</button>
       </div>
       <iframe id="plugin-frame" class="plugin-frame" title="插件" referrerpolicy="no-referrer"></iframe>
+    </dialog>
+    <!-- 出处面板：点回答里的 [1] 或下方出处条，看检索到的教材原文 -->
+    <dialog id="citation-dialog" class="citation-dialog" aria-labelledby="citation-dialog-title">
+      <div class="citation-dialog-bar">
+        <div class="citation-dialog-heading">
+          <span id="citation-dialog-title" class="citation-dialog-title">教材原文</span>
+          <span id="citation-dialog-source" class="citation-dialog-source"></span>
+        </div>
+        <button id="citation-dialog-close" class="citation-dialog-close" type="button" aria-label="关闭出处">×</button>
+      </div>
+      <div class="citation-dialog-body">
+        <p id="citation-dialog-text" class="citation-dialog-text"></p>
+      </div>
+      <div class="citation-dialog-actions">
+        <button id="citation-copy" type="button">复制原文</button>
+        <button id="citation-open" type="button">在资料库中打开</button>
+        <span id="citation-dialog-hint" class="citation-dialog-hint" role="status"></span>
+      </div>
     </dialog>
     <script type="module" src="/app.js"></script>
   </body>

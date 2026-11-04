@@ -340,3 +340,116 @@ def test_clean_text_keeps_inner_punctuation():
 def test_clean_text_empty_input():
     assert clean_selection_text(None) == ""
     assert clean_selection_text("   ") == ""
+
+
+# --------------------------------------------------------------- overlay 浮层插件
+
+
+OVERLAY_MANIFEST = {
+    "schema": 1,
+    "id": "dict",
+    "name": "阅读尺",
+    "entry": "index.html",
+    "surface": ["overlay", "window"],
+    "overlay": {
+        "entry": "overlay.html",
+        "grab": {"left": 0, "width": 56},
+        "label": "阅读尺",
+    },
+}
+
+
+def test_overlay_manifest_is_accepted(registry):
+    write_plugin(registry.bundled_root, manifest=dict(OVERLAY_MANIFEST))
+    (registry.bundled_root / "dict" / "overlay.html").write_text(
+        "<html>band</html>", encoding="utf-8"
+    )
+    record = registry.get("dict")
+    assert record.problem is None
+    assert "overlay" in record.surfaces
+    assert record.overlay["entry"] == "overlay.html"
+    assert record.overlay["grab"] == {"left": 0, "width": 56}
+    assert record.overlay["defaultOn"] is True
+    payload = record.to_json()
+    assert payload["overlay_url"] == "/plugins/dict/overlay.html"
+
+
+def test_overlay_block_implies_overlay_surface(registry):
+    """声明了 overlay 段但 surface 忘了写 overlay：按也给浮层处理，不报损坏。"""
+    manifest = dict(OVERLAY_MANIFEST)
+    manifest.pop("surface")
+    write_plugin(registry.bundled_root, manifest=manifest)
+    (registry.bundled_root / "dict" / "overlay.html").write_text("<html/>", encoding="utf-8")
+    record = registry.get("dict")
+    assert record.problem is None
+    assert "overlay" in record.surfaces
+
+
+def test_overlay_grab_is_clamped(registry):
+    manifest = dict(OVERLAY_MANIFEST, overlay={
+        "entry": "overlay.html", "grab": {"left": -9, "width": 9999},
+    })
+    write_plugin(registry.bundled_root, manifest=manifest)
+    (registry.bundled_root / "dict" / "overlay.html").write_text("<html/>", encoding="utf-8")
+    record = registry.get("dict")
+    assert record.problem is None
+    assert record.overlay["grab"] == {"left": 0, "width": 240}
+
+
+def test_overlay_grab_rejects_non_integer(registry):
+    manifest = dict(OVERLAY_MANIFEST, overlay={
+        "entry": "overlay.html", "grab": {"width": "wide"},
+    })
+    write_plugin(registry.bundled_root, manifest=manifest)
+    (registry.bundled_root / "dict" / "overlay.html").write_text("<html/>", encoding="utf-8")
+    assert "必须是整数" in (registry.get("dict").problem or "")
+
+
+def test_overlay_entry_must_exist(registry):
+    write_plugin(registry.bundled_root, manifest=dict(OVERLAY_MANIFEST))
+    assert "entry 文件不存在" in (registry.get("dict").problem or "")
+
+
+def test_overlay_entry_cannot_escape(registry):
+    manifest = dict(OVERLAY_MANIFEST, overlay={"entry": "../evil.html"})
+    write_plugin(registry.bundled_root, manifest=manifest)
+    (registry.bundled_root / "evil.html").write_text("<html/>", encoding="utf-8")
+    assert "跳出插件目录" in (registry.get("dict").problem or "")
+
+
+def test_overlay_must_be_object(registry):
+    manifest = dict(OVERLAY_MANIFEST, overlay="yes")
+    write_plugin(registry.bundled_root, manifest=manifest)
+    assert "overlay 必须是对象" in (registry.get("dict").problem or "")
+
+
+# --------------------------------------------------------------- 数据权限声明
+
+
+def test_permissions_keep_known_and_ignore_unknown(registry):
+    """声明里只保留白名单项：老插件写 read-own-assets 这类自述字段不该被判坏。"""
+    manifest = dict(VALID_MANIFEST, permissions=[
+        "annotations:read", "mindmap:write", "read-own-assets", "annotations:read",
+    ])
+    write_plugin(registry.bundled_root, manifest=manifest)
+    record = registry.get("dict")
+    assert record.problem is None
+    assert record.permissions == ["annotations:read", "mindmap:write"]
+    assert record.to_json()["permissions"] == ["annotations:read", "mindmap:write"]
+
+
+def test_permissions_default_to_empty(registry):
+    write_plugin(registry.bundled_root)
+    record = registry.get("dict")
+    assert record.permissions == []
+    assert record.to_json()["permissions"] == []
+
+
+def test_permissions_must_be_list_of_strings(registry):
+    write_plugin(registry.bundled_root, manifest=dict(VALID_MANIFEST, permissions=[1]))
+    assert "permissions 里只能是字符串" in (registry.get("dict").problem or "")
+
+
+def test_permissions_must_be_array(registry):
+    write_plugin(registry.bundled_root, manifest=dict(VALID_MANIFEST, permissions={"a": 1}))
+    assert "permissions 必须是数组" in (registry.get("dict").problem or "")

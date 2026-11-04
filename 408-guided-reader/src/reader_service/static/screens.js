@@ -217,94 +217,29 @@ export function createBookCover(book, className = '', {
 }
 
 let structureDetailId = 0;
-// Library view preference: list rows (default) or the five-column table.
+// Library view preference: cover grid (default) or list rows.
+// 真相在服务端 settings.json（首屏由服务端注入 data-library-view）——sidecar 端口每次都变，
+// origin 一变 localStorage 就没了，光靠 localStorage 跨次启动会丢偏好。
 const LIBRARY_VIEW_STORAGE = 'guided-reader.library-view';
 export function readLibraryView() {
-  try { return localStorage.getItem(LIBRARY_VIEW_STORAGE) === 'table' ? 'table' : 'list'; }
-  catch { return 'list'; }
+  // 服务端注入 grid|list；内部渲染键沿用 table|list（table = 封面网格渲染器）。
+  const injected = document.documentElement?.dataset?.libraryView;
+  if(injected === 'grid') return 'table';
+  if(injected === 'list') return 'list';
+  try { return localStorage.getItem(LIBRARY_VIEW_STORAGE) === 'list' ? 'list' : 'table'; }
+  catch { return 'table'; }
 }
 function writeLibraryView(view) {
-  try { localStorage.setItem(LIBRARY_VIEW_STORAGE, view === 'table' ? 'table' : 'list'); }
-  catch { /* Storage may be unavailable in private mode; the list view stays default. */ }
-}
-function reviewProgressLine(p) {
-  if (p.prepare_stage !== 'REVIEWING') return null;
-  const progress = p.review_progress;
-  if (!progress) return '正在进行整章审查，可能需要较长时间';
-  const round = Math.max(1, Number(progress.round) || 1);
-  const started = Date.parse(progress.started_at);
-  const elapsed = Number.isFinite(started)
-    ? ` · 本轮已等待 ${Math.max(0, Math.floor((Date.now() - started) / 1000))} 秒` : '';
-  const retry = Number(progress.structured_attempt) > 1 || Number(progress.transport_attempt) > 1
-    ? ' · 正在重试本轮请求' : '';
-  return `第 ${round} 轮审查，已完成 ${round - 1} 轮${elapsed}${retry}；如需修正会增加复审轮次`;
-}
-export function createStructureLifecycle(p, run) {
-  const ready = p.status === 'READY', updating = ready && p.regeneration_state === 'RUNNING';
-  const failed = p.status === 'FAILED' || (ready && p.regeneration_state === 'FAILED');
-  const root = node('div', '', 'structure-lifecycle');
-  const trigger = label => {
-    const button = action(label, run, 'structure-action');
-    button.disabled = ready && (!p.regeneration_allowed || updating);
-    return button;
-  };
-  if(ready) {
-    const menu = node('details', '', 'structure-menu');
-    const summary = node('summary', '···'); summary.setAttribute('aria-label', '学习结构更多操作');
-    menu.append(summary, trigger('重新生成'));
-    if(!p.regeneration_allowed) menu.append(node('p', '已有学习记录，暂不能重新生成。', 'muted'));
-    root.append(menu);
-  }
-  if(p.status === 'NOT_PREPARED') root.append(node('p', '尚未生成本章学习结构'), trigger('生成学习结构'));
-  if(p.status === 'PREPARING' || updating) {
-    const progress = node('div', '', 'structure-progress'); progress.setAttribute('role', 'status');
-    const steps = [['RESOLVING_SOURCE','来源准备'],['GENERATING','生成知识点'],['REVIEWING','独立审查'],['VALIDATING','校验'],['PUBLISHING','发布']];
-    const current = steps.findIndex(([key])=>key===p.prepare_stage);
-    const label = current < 0 ? (p.prepare_stage === 'QUEUED' ? '等待开始' : '准备中') : steps[current][1];
-    const headline = node('p', `${updating ? '正在更新学习结构' : '正在生成学习结构'} · ${label}`, 'structure-progress-title');
-    headline.append(node('span', '…', 'structure-working')); progress.append(headline);
-    const list = node('ol', '', 'structure-steps');
-    steps.forEach(([,text],i)=>{
-      const item = node('li', `${i < current ? '✓ ' : ''}${text}`);
-      if(i===current) item.setAttribute('aria-current','step');
-      if(i<current) item.className='completed'; list.append(item);
-    }); progress.append(list);
-    if(Number.isInteger(p.sections_total) && p.sections_total>0 && Number.isInteger(p.sections_completed)) progress.append(node('p', `${p.sections_completed} / ${p.sections_total} 小节`, 'muted'));
-    const reviewLine = reviewProgressLine(p);
-    if(reviewLine) progress.append(node('p', reviewLine, 'muted'));
-    if(updating) progress.append(node('p', '仍可使用现有学习结构。', 'muted'));
-    root.append(progress);
-  }
-  if(failed) {
-    const failure = node('div', '', 'structure-failure');
-    failure.append(node('p', ready ? '学习结构更新失败' : '学习结构生成失败'), trigger('重试'));
-    if(ready) failure.append(node('p', '现有学习结构仍可使用。', 'muted'));
-    const code = ready ? p.regeneration_failure_code : p.failure_code;
-    if(ready && code) { const details=node('details', '', 'structure-technical');details.append(node('summary','技术详情'),node('p',code));failure.append(details); }
-    if(!ready) {
-      const button=node('button', '技术详情', 'structure-technical-trigger');button.type='button';
-      const popup=node('div', '', 'structure-error-popover');popup.popover='auto';
-      popup.id=`structure-error-${++structureDetailId}`;popup.setAttribute('role','dialog');popup.setAttribute('aria-label','技术详情');
-      button.setAttribute('aria-controls',popup.id);button.setAttribute('aria-expanded','false');button.setAttribute('aria-haspopup','dialog');
-      popup.append(node('p', `错误代码：${code || '未提供'}`));
-      if(p.generator_provider) popup.append(node('p', `生成服务：${p.generator_provider}`));
-      if(p.reviewer_provider) popup.append(node('p', `审查服务：${p.reviewer_provider}`));
-      button.onclick=()=>{
-        const rect=button.getBoundingClientRect();popup.style.left=`${Math.max(8,Math.min(rect.left,innerWidth-296))}px`;
-        popup.style.top=`${Math.max(8,Math.min(rect.bottom+6,innerHeight-160))}px`;
-        popup.togglePopover({source:button});
-      };
-      popup.addEventListener('toggle',()=>button.setAttribute('aria-expanded',String(popup.matches(':popover-open'))));
-      failure.append(button,popup);
-    }
-    root.append(failure);
-  }
-  return root;
+  const value = view === 'list' ? 'list' : 'grid';
+  document.documentElement.dataset.libraryView = value;
+  try { localStorage.setItem(LIBRARY_VIEW_STORAGE, value); }
+  catch { /* Storage may be unavailable in private mode; the server copy still holds. */ }
+  return value;
 }
 
 export function createScreens({api, home, memory, read, remove, revision, announce, isAuxiliary}) {
   const overview = node('section', '', 'book-overview'); overview.id = 'book-overview'; overview.hidden = true;
-  let selectedBook = null, selectedChapter = null, epoch = 0, timer, nodes = [], learning = null, currentSection = null, reading = [], contextKey = null, visiblePayload = null;
+  let selectedBook = null, selectedChapter = null, epoch = 0, nodes = [], currentSection = null, reading = [];
   const chapters = new Map();
   const importAction = () => action('＋ 导入教材', () => document.getElementById('import-input').click(), 'primary-action');
   overview.append(header('home', home, memory, importAction()));
@@ -316,17 +251,17 @@ export function createScreens({api, home, memory, read, remove, revision, announ
   bookHead.append(identity, resume);
   const body = node('div', '', 'overview-body'), rail = node('nav', '', 'chapter-rail'), map = node('div', '', 'overview-map');
   rail.setAttribute('aria-label', '教材章节'); body.append(rail, map); content.append(back, bookHead, body); overview.append(content); document.body.append(overview);
-  function close() { overview.hidden = true; ++epoch; clearTimeout(timer); }
+  function close() { overview.hidden = true; ++epoch; }
   function localError(target, error, retry) { target.replaceChildren(node('p', error.message || String(error), 'local-error'), action('重试', retry)); }
   async function open(book, chapterId) {
-    selectedBook = book; selectedChapter = chapterId || chapters.get(book.id); ++epoch; clearTimeout(timer);
+    selectedBook = book; selectedChapter = chapterId || chapters.get(book.id); ++epoch;
     document.getElementById('library-home').hidden = true; document.getElementById('reader').hidden = true;
     overview.hidden = false; title.textContent = book.title; title.tabIndex = -1; title.focus();
     const p = book.active_revision.position; resume.textContent = p.updated_at ? `继续 PDF ${p.pdf_page_index + 1} →` : '打开 PDF →';
     position.textContent = p.updated_at ? `上次读到 PDF ${p.pdf_page_index + 1} / ${book.active_revision.page_count}` : '尚未开始阅读';
     rail.replaceChildren(node('p', '正在读取章节…')); map.replaceChildren();
     const stamp = epoch;
-    learning = null; contextKey = visiblePayload = null;
+    reading = [];
     try {
       let value = await api(`/api/revisions/${book.active_revision.id}/outline?stored=1`);
       if (!value.evidence_source) value = await api(`/api/revisions/${book.active_revision.id}/outline`);
@@ -336,7 +271,7 @@ export function createScreens({api, home, memory, read, remove, revision, announ
       if(context?.chapter) position.textContent = `当前阅读：${context.chapter.title} · PDF ${p.pdf_page_index + 1}`;
       currentSection = context?.section?.outline_node_id;
       selectedChapter ||= context?.chapter?.outline_node_id || nodes.find(n => n.kind === 'CHAPTER' && !isAuxiliary(n))?.outline_node_id;
-      renderRail(); await loadMap();
+      renderRail(); loadSections();
     } catch(error) { if(stamp === epoch) localError(rail, error, () => open(book)); }
   }
   function renderRail() {
@@ -354,7 +289,7 @@ export function createScreens({api, home, memory, read, remove, revision, announ
         const heading = node('p', parent.title, 'muted');
         heading.dataset.partId = parent.outline_node_id; rail.append(heading);
       }
-      const b = action('', async () => { selectedChapter = n.outline_node_id; chapters.set(selectedBook.id, selectedChapter); renderRail(); await loadMap(); }, 'chapter-row');
+      const b = action('', () => { selectedChapter = n.outline_node_id; chapters.set(selectedBook.id, selectedChapter); renderRail(); loadSections(); }, 'chapter-row');
       b.append(node('span', n.title), node('small', n.start_page == null ? '位置待确认' : `PDF ${n.start_page + 1}`));
       b.setAttribute('aria-current', String(n.outline_node_id === selectedChapter)); rail.append(b);
     }
@@ -367,64 +302,32 @@ export function createScreens({api, home, memory, read, remove, revision, announ
     const b = action(label, () => read(selectedBook, {page: n.start_page, y: n.start_y ?? 0}), 'source-action');
     b.disabled = n.start_page == null; if(b.disabled) b.textContent = `${label} · 页码待核实`; return b;
   }
-  async function loadMap(refresh = false) {
-    clearTimeout(timer); const stamp = ++epoch, chapterId = selectedChapter;
-    const chapter = nodes.find(n => n.outline_node_id === chapterId); if(!chapter) return;
-    const expanded = refresh ? new Map([...map.querySelectorAll('.overview-section')].map(n => [n.dataset.sectionId,n.open])) : null;
-    if(!refresh) map.replaceChildren(node('h2', chapter.title), node('p', '正在读取本章学习结构…', 'muted'));
-    try {
-      const payload = await api(`/api/revisions/${selectedBook.active_revision.id}/chapters/${chapterId}/knowledge-map`);
-      if(stamp !== epoch || overview.hidden) return;
-      visiblePayload = payload;
-      renderMap(payload, chapter);
-      if(expanded) map.querySelectorAll('.overview-section').forEach(n => { if(expanded.has(n.dataset.sectionId)) n.open = expanded.get(n.dataset.sectionId); });
-      if(payload.status === 'PREPARING' || payload.regeneration_state === 'RUNNING') timer = setTimeout(() => loadMap(true), 1400);
-      const nextContextKey = `${chapterId}:${payload.structure_version}`;
-      if(contextKey !== nextContextKey) {
-        contextKey = nextContextKey;
-        const ownerId = selectedBook.active_revision.id;
-        Promise.all([
-          api(`/api/revisions/${ownerId}/learning`).catch(() => null),
-          api(`/api/revisions/${ownerId}/section-reading`).catch(() => ({sections:[]})),
-        ]).then(([states, sections]) => {
-          if(overview.hidden || selectedBook.active_revision.id !== ownerId
-              || selectedChapter !== chapterId || contextKey !== nextContextKey) return;
-          learning = states; reading = sections.sections;
-          const openSections = new Map([...map.querySelectorAll('.overview-section')].map(n => [n.dataset.sectionId,n.open]));
-          renderMap(visiblePayload, chapter);
-          map.querySelectorAll('.overview-section').forEach(n => { if(openSections.has(n.dataset.sectionId)) n.open = openSections.get(n.dataset.sectionId); });
-        });
-      }
-    } catch(error) {
-      if(stamp === epoch) {
-        localError(map, error, loadMap);
-        timer = setTimeout(() => loadMap(true), 3000);
-      }
-    }
+  // 2.0 删除了知识点与章节学习地图（KP），总览右侧只保留纯目录导航：
+  // 章节标题 + 小节列表（数据全部来自 outline，只读 section-reading 的已阅读徽标）。
+  function loadSections() {
+    const stamp = ++epoch;
+    const chapter = nodes.find(n => n.outline_node_id === selectedChapter);
+    if(!chapter) { map.replaceChildren(node('p', '目录尚未就绪，仍可打开 PDF 阅读。', 'muted')); return; }
+    renderSections(chapter, []);
+    const ownerId = selectedBook.active_revision.id;
+    api(`/api/revisions/${ownerId}/section-reading`).then(payload => {
+      if(stamp !== epoch || overview.hidden || selectedBook.active_revision.id !== ownerId) return;
+      reading = payload.sections || [];
+      renderSections(chapter, reading);
+    }).catch(() => { /* 阅读进度只是辅助徽标，取不到就当没有 */ });
   }
-  function renderMap(p, chapter) {
+  function renderSections(chapter, readingList) {
     map.replaceChildren(); const h = node('div', '', 'chapter-heading'); h.append(node('h2', chapter.title));
-    if(p.needs_review) h.append(node('p', '目录已校正：原知识点和学习内容已保留，来源范围需重新核验。', 'muted'));
-    if(p.status === 'READY') { const meta=node('div'); meta.append(node('p', `${p.knowledge_points.length} 个知识点`, 'muted')); const counts=learning?.chapter_counts?.[selectedChapter]; if(counts) meta.append(node('p', `${counts.UNDERSTOOD} 已理解 · ${counts.NOT_FULLY_CLEAR} 仍不清楚 · ${counts.UNCONFIRMED} 待确认`, 'muted')); h.append(meta); } map.append(h);
-    map.append(createStructureLifecycle(p, async () => {
-      try { await api(`/api/revisions/${selectedBook.active_revision.id}/chapters/${selectedChapter}/knowledge-map/${p.status === 'READY' ? 'regenerate' : 'prepare'}`, {method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}); await loadMap(); }
-      catch(e) { announce(e.message, true); }
-    }));
+    map.append(h);
     const sections = nodes.filter(n => n.kind === 'SECTION' && n.parent_id === selectedChapter);
     for(const section of sections) {
       const region = node('details', '', 'overview-section'); region.open = section.outline_node_id === currentSection; region.dataset.sectionId = section.outline_node_id;
-      const head = node('summary', '', 'section-heading'); const text=node('div'); text.append(node('h3', section.title)); const counts=learning?.section_counts?.[section.outline_node_id]; if(counts) text.append(node('p', `${counts.UNDERSTOOD} 已理解 · ${counts.NOT_FULLY_CLEAR} 仍不清楚 · ${counts.UNCONFIRMED} 待确认`, 'muted')); if(reading.some(r=>r.outline_node_id===section.outline_node_id && r.reading_reached_end_at && ['NOT_APPLICABLE_YET','AVAILABLE'].includes(r.mastery_check_state))) text.append(node('p','已阅读 · 待确认','muted')); head.append(text, source(section)); region.append(head);
-      for(const kp of p.status === 'READY' ? p.knowledge_points.filter(k => k.primary_section_id === section.outline_node_id) : []) {
-        const row = node('div', '', 'overview-kp'); const current = learning?.points.find(k => k.knowledge_point_id === kp.knowledge_point_id);
-        row.dataset.kpId = kp.knowledge_point_id;
-        const desc = node('div', '', 'overview-kp-content');
-        const heading = node('div', '', 'overview-kp-heading'); heading.append(node('strong', kp.title));
-        const state = node('span', current ? ({UNDERSTOOD:'已理解',NOT_FULLY_CLEAR:'仍不清楚',UNCONFIRMED:'待确认'}[current.status]) : '状态暂不可用', `kp-state ${current?.status || ''}`);
-        heading.append(state); desc.append(heading, node('p', kp.one_sentence_definition, 'muted'));
-        const target = source(kp, `PDF ${kp.start_page + 1} ↗`); row.append(desc, target); region.append(row);
-      }
+      const head = node('summary', '', 'section-heading'); const text=node('div'); text.append(node('h3', section.title));
+      if(readingList.some(r=>r.outline_node_id===section.outline_node_id && r.reading_reached_end_at)) text.append(node('p','已阅读','muted'));
+      head.append(text, source(section)); region.append(head);
       map.append(region);
     }
+    if(!sections.length) map.append(node('p', '本章暂无小节，可直接进入教材阅读。', 'muted'));
   }
   function coverUrl(book) {
     const r = book.active_revision;
@@ -439,13 +342,6 @@ export function createScreens({api, home, memory, read, remove, revision, announ
   function coverOf(book, className) {
     const url = coverUrl(book);
     return createBookCover(book, className, url ? {userCoverUrl: url} : {});
-  }
-  function readStamp(value) {
-    if(!value) return '';
-    const at = new Date(value);
-    if(Number.isNaN(at.getTime())) return '';
-    const pad = n => String(n).padStart(2, '0');
-    return `${at.getFullYear()}-${pad(at.getMonth()+1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
   }
   function bookMenu(book, r) {
     const more = node('details', '', 'book-more'); const summary = node('summary', '···');
@@ -471,36 +367,23 @@ export function createScreens({api, home, memory, read, remove, revision, announ
     }
   }
   function renderTable(books, list) {
-    const table = node('table', '', 'book-table');
-    const head = node('thead'), headRow = node('tr');
-    for(const [label, key] of [['封面', 'cover'], ['教材名称', 'title'], ['PDF 页数', 'pages'], ['上次阅读', 'read'], ['操作', 'actions']])
-      headRow.append(node('th', label, `col-${key}`));
-    head.append(headRow); table.append(head);
-    const body = node('tbody');
+    // 网格模式：一行 6 个封面，文件名在封面下方，点文件名即打开。
+    const grid = node('div', '', 'book-grid');
     for(const book of books) {
-      const r = book.active_revision, row = node('tr', '', 'book-row');
-      const coverCell = node('td', '', 'cell-cover'); coverCell.append(coverOf(book, 'book-thumb'));
-      const titleCell = node('td', '', 'cell-title');
-      titleCell.append(node('strong', book.title, 'book-table-title'));
-      if(!r) titleCell.append(node('span', '删除未完成', 'book-table-note'));
-      const pagesCell = node('td', r ? `${r.page_count} 页` : '—', 'cell-pages');
-      const readCell = node('td', '', 'cell-read');
+      const r = book.active_revision, cell = node('article', '', 'book-grid-cell');
+      cell.append(coverOf(book, 'book-grid-cover'));
       if(r) {
-        const p = r.position;
-        if(p.updated_at) {
-          readCell.append(node('span', `PDF ${p.pdf_page_index + 1}`, 'book-table-read'),
-            node('span', readStamp(p.updated_at), 'book-table-note'));
-        } else readCell.append(node('span', '尚未开始', 'book-table-note'));
-      } else readCell.append(node('span', '—', 'book-table-note'));
-      const actionsCell = node('td', '', 'cell-actions');
-      if(r) {
-        const openBook = action('打开 →', () => open(book), 'book-open book-open-inline');
-        openBook.setAttribute('aria-label', `打开教材 ${book.title}`); actionsCell.append(openBook);
+        const title = action(book.title, () => open(book), 'book-grid-title');
+        title.setAttribute('aria-label', `打开教材 ${book.title}`);
+        title.title = book.title;
+        cell.append(title, node('span', `${r.page_count} 页`, 'book-grid-note'));
+      } else {
+        cell.append(node('strong', book.title, 'book-grid-title'), node('span', '删除未完成', 'book-grid-note'));
       }
-      actionsCell.append(bookMenu(book, r));
-      row.append(coverCell, titleCell, pagesCell, readCell, actionsCell); body.append(row);
+      cell.append(bookMenu(book, r));
+      grid.append(cell);
     }
-    table.append(body); list.append(table);
+    list.append(grid);
   }
   function mountViewSwitch(books, list) {
     const view = readLibraryView();
@@ -510,11 +393,17 @@ export function createScreens({api, home, memory, read, remove, revision, announ
     if(!gate && heading) {
       gate = node('span', '', 'library-view-switch'); gate.id = 'library-view-switch';
       gate.setAttribute('role', 'group'); gate.setAttribute('aria-label', '书架视图');
-      for(const [key, label] of [['list', '列表'], ['table', '表格']]) {
+      for(const [key, label] of [['table', '表格'], ['list', '列表']]) {
         const b = node('button', label); b.type = 'button'; b.dataset.view = key;
         b.addEventListener('click', () => {
           if(readLibraryView() === key) return;
-          writeLibraryView(key);
+          const saved = writeLibraryView(key);
+          // 服务端 settings.json 才是跨次启动的真相（端口变、localStorage 失效）。
+          api('/api/settings/appearance', {
+            method: 'PUT',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({library_view: saved}),
+          }).catch(() => { /* 写失败不影响本次切换，下次启动回落默认网格。 */ });
           library(books).catch(error => announce(error.message, true));
         });
         gate.append(b);

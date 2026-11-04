@@ -11,6 +11,8 @@ dependencies = [
   "pypdf>=6.15,<7",
   "pypdfium2>=5.13,<6",
   "numpy>=1.26,<3",
+  # Anki 制卡插件的 .apkg 生成（纯 Python，+4 传递依赖约 300KB）
+  "genanki>=0.13,<0.14",
 ]
 
 [project.optional-dependencies]
@@ -26,7 +28,7 @@ guided-reader = "reader_service.__main__:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-reader_service = ["static/*", "assistant/skills/*/SKILL.md"]
+reader_service = ["static/*", "assistant/skills/*/SKILL.md", "foundation/data/*"]
 
 [tool.pytest.ini_options]
 addopts = "-q"

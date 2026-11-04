@@ -22,6 +22,13 @@
     root.setAttribute("data-theme-pref", pref);
   })();
 </script>
+<script>
+  /* 笔记窗（含嵌在 Reader 浮层里的 iframe 形态）整页禁用 WebView2 原生右键菜单。
+     iframe 是独立文档，主页面那份兜底脚本管不到这里，必须在本页再注册一次。 */
+  window.addEventListener("contextmenu", function (event) {
+    event.preventDefault();
+  });
+</script>
 <link rel="stylesheet" href="/vendor/katex.css">
 <link rel="stylesheet" href="/notes.css">
 </head>
@@ -35,6 +42,8 @@
     </div>
   </div>
   <div class="notes-header-actions">
+    <button type="button" id="help-btn" class="ghost" title="Markdown 语法速览">帮助</button>
+    <button type="button" id="os-pin" class="ghost" hidden title="置顶：窗口始终显示在最前（含其他应用之上）">📌 置顶</button>
     <button type="button" id="export-all" class="ghost">导出全部</button>
     <button type="button" id="new-note" class="primary">+ 新建</button>
   </div>
@@ -43,7 +52,7 @@
 <div id="banner" class="banner" hidden></div>
 
 <main class="notes-main">
-  <aside class="notes-sidebar">
+  <aside class="notes-sidebar" id="sidebar">
     <div class="search-row">
       <input id="search" type="search" placeholder="搜索标题或正文…" autocomplete="off">
     </div>
@@ -57,7 +66,7 @@
   <section class="notes-editor">
     <div id="editor-empty" class="empty">
       <p>从左侧选择一条笔记，或新建一条。</p>
-      <p class="muted">支持 Markdown：标题、列表、代码块、公式（$…$）。</p>
+      <p class="muted">支持 Markdown：标题、列表、代码块、公式、mermaid 图、任务清单、表格。</p>
     </div>
 
     <div id="editor" class="editor" hidden>
@@ -82,10 +91,44 @@
         <button type="button" id="use-reading-page" class="ghost use-reading-page" hidden title="把来源改成 Reader 当前打开的教材与页码">用当前页</button>
       </div>
 
-      <!-- 实时渲染编辑区：非编辑中的语块直接渲染，光标所在块显示源码 -->
-      <div id="note-live" class="note-live"></div>
+      <!-- 工具栏：高频格式一键插入 -->
+      <div class="toolbar" id="toolbar" role="toolbar" aria-label="格式工具栏">
+        <button type="button" data-cmd="bold" title="粗体 (Ctrl+B)"><strong>B</strong></button>
+        <button type="button" data-cmd="italic" title="斜体 (Ctrl+I)"><em>I</em></button>
+        <button type="button" data-cmd="strike" title="删除线"><s>S</s></button>
+        <span class="toolbar-sep"></span>
+        <button type="button" data-cmd="h1" title="一级标题">H1</button>
+        <button type="button" data-cmd="h2" title="二级标题">H2</button>
+        <button type="button" data-cmd="h3" title="三级标题">H3</button>
+        <span class="toolbar-sep"></span>
+        <button type="button" data-cmd="ul" title="无序列表">•≈</button>
+        <button type="button" data-cmd="ol" title="有序列表">1.</button>
+        <button type="button" data-cmd="task" title="任务清单">☑</button>
+        <button type="button" data-cmd="quote" title="引用块">❝</button>
+        <span class="toolbar-sep"></span>
+        <button type="button" data-cmd="inlineCode" title="行内代码 (Ctrl+E)">&lt;/&gt;</button>
+        <button type="button" data-cmd="fence" title="代码块">▤</button>
+        <button type="button" data-cmd="inlineMath" title="行内公式 (Ctrl+M)">$x$</button>
+        <button type="button" data-cmd="mathBlock" title="公式块">∑</button>
+        <button type="button" data-cmd="mermaid" title="Mermaid 图">⇄</button>
+        <button type="button" data-cmd="table" title="表格">▦</button>
+        <button type="button" data-cmd="link" title="链接 (Ctrl+K)">🔗</button>
+        <span class="toolbar-flex"></span>
+        <div class="view-modes" role="group" aria-label="布局模式">
+          <button type="button" data-mode="edit" title="仅编辑">编辑</button>
+          <button type="button" data-mode="split" title="分屏（编辑 | 预览）">分屏</button>
+          <button type="button" data-mode="preview" title="仅预览">预览</button>
+        </div>
+      </div>
+
+      <!-- 编辑 | 预览 双栏 -->
+      <div class="panes" id="panes">
+        <div class="pane-edit" id="pane-edit"></div>
+        <div class="pane-preview markdown-body" id="pane-preview"></div>
+      </div>
 
       <footer class="editor-foot">
+        <span id="stats" class="stats"></span>
         <span id="status" class="status">—</span>
         <div class="foot-actions">
           <button type="button" id="delete-note" class="ghost danger">删除</button>
@@ -96,6 +139,20 @@
     </div>
   </section>
 </main>
+
+<!-- Markdown 语法帮助：内容也走同一套渲染管线（代码高亮 / mermaid / 公式 / 任务 / 表格） -->
+<div id="help-modal" class="help-modal" hidden>
+  <div class="help-card" role="dialog" aria-modal="true" aria-label="Markdown 语法速览">
+    <div class="help-head">
+      <strong>Markdown 语法速览</strong>
+      <div class="help-actions">
+        <button type="button" id="help-load-demo" class="ghost" title="把这份示例作为新笔记打开，动手试试">试一试</button>
+        <button type="button" id="help-close" class="ghost" aria-label="关闭帮助">×</button>
+      </div>
+    </div>
+    <div id="help-body" class="help-body markdown-body"></div>
+  </div>
+</div>
 
 <script type="module" src="/notes.js"></script>
 </body>

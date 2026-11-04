@@ -46,10 +46,18 @@ ASSET_SUFFIXES = {
     ".gif", ".webp", ".woff", ".woff2", ".ttf", ".otf", ".txt", ".md", ".wasm",
     ".ico", ".map",
 }
-SURFACES = {"window", "selection"}
+SURFACES = {"window", "selection", "overlay"}
 ACTION_CONTEXTS = {"selection"}
+# 插件可以声明的数据权限。声明只是"申请"，真正的放行在宿主侧按路径逐条判定
+# （static/plugin-host.js 的 authorize）；未声明的插件拿不到这些数据。
+# 白名单外的一律忽略而不是判错——老插件里已存在 "read-own-assets" 这类自述字段，
+# 不能让它们因为多写一个字就变成坏插件。
+PERMISSIONS = {"annotations:read", "outline:read", "mindmap:write", "anki:write"}
 DEFAULT_ACTION_MAX_CHARS = 60
 MAX_ACTION_MAX_CHARS = 2000
+# overlay 插件的左侧拖动条：默认贴左边 56px，可上下拖
+DEFAULT_GRAB = {"left": 0, "width": 56}
+MAX_OVERLAY_BAND = 400
 # 与拼音/词典无关的窄标点集合：清洗时只削"裹在词外面的"标点，不动词中间的顿号
 EDGE_PUNCTUATION = " \t\r\n　.,;:!?，。；：！？、·…—－-~～\"'“”‘’()（）[]【】《》<>〈〉{}「」『』*#`"
 
@@ -119,6 +127,9 @@ class PluginRecord:
     category: str = ""
     icon: str | None = None
     window: dict = field(default_factory=dict)
+    overlay: dict = field(default_factory=dict)
+    menu: dict = field(default_factory=dict)
+    permissions: list[str] = field(default_factory=list)
     enabled: bool = True
     problem: str | None = None       # manifest 有问题时的原因（列表里灰显，不崩）
 
@@ -129,6 +140,11 @@ class PluginRecord:
     @property
     def url(self) -> str:
         return f"/plugins/{self.id}/{self.entry}"
+
+    @property
+    def overlay_url(self) -> str | None:
+        entry = self.overlay.get("entry") if self.overlay else None
+        return f"/plugins/{self.id}/{entry}" if entry else None
 
     def to_json(self) -> dict:
         return {
@@ -144,6 +160,10 @@ class PluginRecord:
             "icon": self.icon,
             "icon_url": f"/plugins/{self.id}/{self.icon}" if self.icon else None,
             "window": self.window,
+            "overlay": self.overlay,
+            "menu": self.menu,
+            "permissions": self.permissions,
+            "overlay_url": self.overlay_url,
             "enabled": self.enabled,
             "removable": self.removable,
             "problem": self.problem,
@@ -224,6 +244,41 @@ def _clean_surfaces(raw, actions: list[dict]) -> list[str]:
     return clean
 
 
+def _clean_overlay(directory: Path, raw) -> dict:
+    """浮层（overlay）配置：独立入口页 + 左侧拖动条几何。
+
+    overlay 插件画在正文上方的一层透明 iframe 里，iframe 本身不吃指针事件
+    （否则会挡住划线、选字、翻页），只有 `grab` 那条竖直窄带由宿主接住拖动、
+    再用 postMessage 转发给插件页。
+    """
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise PluginError("overlay 必须是对象")
+    entry = _clean_entry(directory, raw.get("entry") or "overlay.html")
+    grab = raw.get("grab") or {}
+    if not isinstance(grab, dict):
+        raise PluginError("overlay.grab 必须是对象")
+
+    def _number(key: str, default: int, low: int, high: int) -> int:
+        try:
+            value = int(grab.get(key, default))
+        except (TypeError, ValueError):
+            raise PluginError(f"overlay.grab.{key} 必须是整数") from None
+        return max(low, min(value, high))
+
+    default_on = raw.get("defaultOn", True)
+    return {
+        "entry": entry,
+        "grab": {
+            "left": _number("left", DEFAULT_GRAB["left"], 0, 240),
+            "width": _number("width", DEFAULT_GRAB["width"], 16, 240),
+        },
+        "label": str(raw.get("label") or "").strip()[:24],
+        "defaultOn": bool(default_on),
+    }
+
+
 def _clean_window(raw, name: str) -> dict:
     if raw is None:
         raw = {}
@@ -291,6 +346,48 @@ def _clean_actions(raw) -> list[dict]:
     return sorted(cleaned, key=lambda action: (action["order"], action["id"]))
 
 
+def _clean_permissions(raw) -> list[str]:
+    """白名单内的保留、按声明顺序去重；白名单外的一律忽略（不判错）。
+
+    忽略而不是报错的理由：老插件里已经有 ``read-own-assets`` 这种自述字段，
+    升级时不该因为多写一个字符串就把整个插件标成损坏。真正的隔离在宿主
+    请求代理那一层——没声明就调不到，声明了也不代表什么都能调。
+    """
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        listed = [raw]
+    elif isinstance(raw, list):
+        listed = raw
+    else:
+        raise PluginError("permissions 必须是数组")
+    clean: list[str] = []
+    for item in listed:
+        if not isinstance(item, str):
+            raise PluginError("permissions 里只能是字符串")
+        value = item.strip()
+        if value in PERMISSIONS and value not in clean:
+            clean.append(value)
+    return clean
+
+
+def _clean_menu(raw) -> dict:
+    """「···」更多菜单入口（可选）：``menu: { "label": "…" }``。
+
+    动机：工具栏横向空间在 1024px 下已饱和（阅读尺按钮压住「问 AI」的教训），
+    window 插件的入口统一收进「···」菜单——由宿主 app.js/plugin-host.js 把
+    所有声明了 ``menu.label`` 且启用的插件渲染成菜单项。
+    """
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise PluginError("menu 必须是对象")
+    label = str(raw.get("label") or "").strip()
+    if not label:
+        return {}
+    return {"label": label[:16]}
+
+
 def _record_from_directory(directory: Path, source: str) -> PluginRecord:
     """读取一个插件目录；manifest 有问题时返回带 problem 的记录而不是抛错。"""
     plugin_id = directory.name
@@ -314,6 +411,11 @@ def _record_from_directory(directory: Path, source: str) -> PluginRecord:
         if raw_actions is None:
             raw_actions = manifest.get("actions")
         actions = _clean_actions(raw_actions)
+        surfaces = _clean_surfaces(manifest.get("surface"), actions)
+        overlay = _clean_overlay(directory, manifest.get("overlay"))
+        if overlay and "overlay" not in surfaces:
+            # 声明了 overlay 段却没写进 surface，按"也给浮层"处理，省得用户两处对不上
+            surfaces.append("overlay")
         return PluginRecord(
             id=plugin_id,
             name=name,
@@ -323,10 +425,13 @@ def _record_from_directory(directory: Path, source: str) -> PluginRecord:
             source=source,
             entry=entry,
             actions=actions,
-            surfaces=_clean_surfaces(manifest.get("surface"), actions),
+            surfaces=surfaces,
             category=str(manifest.get("category") or ""),
             icon=_clean_icon(directory, manifest.get("icon")),
             window=_clean_window(manifest.get("window"), name),
+            overlay=overlay,
+            menu=_clean_menu(manifest.get("menu")),
+            permissions=_clean_permissions(manifest.get("permissions")),
         )
     except PluginError as exc:
         return PluginRecord(

@@ -1,8 +1,9 @@
-// Markdown 笔记独立小窗。与 Reader 同源：优先用 launch cookie（HttpOnly），
-// 同时接受 URL 上的 ?token=（Rust 开窗时带上），双保险。
-import { renderAssistantAnswer } from "/assistant-render.js";
+// Markdown 笔记独立小窗 / Reader 浮层。与 Reader 同源：优先用 launch cookie
+// （HttpOnly），同时接受 URL 上的 ?token=（Rust 开窗时带上），双保险。
+// 编辑器为 CodeMirror 6 源码模式 + 实时预览双栏（见 notes-editor.js / notes-render.js）。
+import { createNoteEditor } from "/notes-editor.js";
+import { renderPreview, renderMermaidBlocks, renderStats, toggleTaskInSource } from "/notes-render.js";
 import { filenameFromDisposition } from "/export-md.js";
-import { continuesOnEnter, insideFence, joinBlocks, parseBlocks } from "/notes-blocks.js";
 import {
   CONTEXT_MESSAGE_TYPE,
   contextLabel,
@@ -14,8 +15,10 @@ import {
 } from "/notes-context.js";
 
 const TOKEN_KEY = "reader-token";
-const AUTOSAVE_DELAY = 1500;
+const AUTOSAVE_DELAY = 500;      // 对齐 metool 手感：输入后 0.5s 落库
+const PREVIEW_DELAY = 200;       // 预览渲染防抖
 const NARROW = window.matchMedia("(max-width: 719px)");
+const LAYOUT_KEY = "notes-layout";
 
 const query = new URLSearchParams(location.search);
 let token = query.get("token") || sessionStorage.getItem(TOKEN_KEY) || "";
@@ -26,7 +29,7 @@ if (query.has("token")) {
   history.replaceState(null, "", location.pathname + (rest ? `?${rest}` : ""));
 }
 
-// 嵌在 Reader 抽屉里（embed=1）：顶栏只留操作，来源由外层标题栏说明
+// 嵌在 Reader 浮层里（embed=1）：顶栏只留操作，来源由外层标题栏说明
 const EMBED = isEmbedded(location.search);
 if (EMBED) document.body.dataset.embed = "1";
 // Reader 带进来的阅读位置：新建笔记时预填教材与页码
@@ -40,11 +43,15 @@ const el = {
   editorEmpty: document.getElementById("editor-empty"),
   editor: document.getElementById("editor"),
   title: document.getElementById("note-title"),
-  live: document.getElementById("note-live"),
+  paneEdit: document.getElementById("pane-edit"),
+  panePreview: document.getElementById("pane-preview"),
+  panes: document.getElementById("panes"),
+  toolbar: document.getElementById("toolbar"),
   book: document.getElementById("note-book"),
   page: document.getElementById("note-page"),
   pinned: document.getElementById("note-pinned"),
   status: document.getElementById("status"),
+  stats: document.getElementById("stats"),
   save: document.getElementById("save-note"),
   del: document.getElementById("delete-note"),
   exportOne: document.getElementById("export-note"),
@@ -53,7 +60,48 @@ const el = {
   back: document.getElementById("back-to-list"),
   headerHint: document.getElementById("header-hint"),
   usePage: document.getElementById("use-reading-page"),
+  helpBtn: document.getElementById("help-btn"),
+  helpModal: document.getElementById("help-modal"),
+  helpBody: document.getElementById("help-body"),
+  helpClose: document.getElementById("help-close"),
+  helpDemo: document.getElementById("help-load-demo"),
+  osPin: document.getElementById("os-pin"),
 };
+
+/* ------------------------------ 独立小窗 OS 置顶 ------------------------------ */
+
+const OS_PIN_KEY = "notes-os-pin";
+
+function tauriInvoke(command, args) {
+  const tauri = window.__TAURI__;
+  return tauri?.core?.invoke?.(command, args) ?? null;
+}
+
+// 仅独立小窗（非 embed、跑在 Tauri 里）显示；按钮状态记忆在 localStorage。
+if (!EMBED && el.osPin && (window.__TAURI_INTERNALS__ || window.__TAURI__)) {
+  el.osPin.hidden = false;
+  let pinned = false;
+  try { pinned = localStorage.getItem(OS_PIN_KEY) === "1"; } catch (_error) { /* 忽略 */ }
+  const reflect = (on) => {
+    el.osPin.classList.toggle("on", on);
+    el.osPin.textContent = on ? "📌 已置顶" : "📌 置顶";
+  };
+  reflect(pinned);
+  el.osPin.addEventListener("click", async () => {
+    pinned = !pinned;
+    const result = tauriInvoke("set_notes_always_on_top", { enabled: pinned });
+    if (result !== null) {
+      try { await result; } catch (error) {
+        setBanner(String(error?.message || error || "置顶失败"));
+        return;
+      }
+    }
+    try { localStorage.setItem(OS_PIN_KEY, pinned ? "1" : "0"); } catch (_error) { /* 忽略 */ }
+    reflect(pinned);
+  });
+  // 开窗时恢复上次置顶状态
+  if (pinned) tauriInvoke("set_notes_always_on_top", { enabled: true });
+}
 
 const state = {
   notes: [],
@@ -62,11 +110,170 @@ const state = {
   dirty: false,
   saving: null,
   timer: null,
+  previewTimer: null,
+  mermaidTimer: null,
   searchTimer: null,
   seq: 0,
   unauthorized: false,
   autoBook: null,     // 上一次由 Reader 自动带入的教材，用户手动改过就不再覆盖
 };
+
+/* ------------------------------ 编辑器 ------------------------------ */
+
+const editor = createNoteEditor({
+  parent: el.paneEdit,
+  onChange: () => {
+    updateStats();
+    updateBody();
+    schedulePreview();
+  },
+});
+
+function bodyText() {
+  return editor.getDoc();
+}
+
+// 调试与 e2e 钩子：直接访问编辑器实例（读文档 / 定位光标）
+window.__notesEditor = editor;
+
+function updateStats() {
+  const { cjk, latin, lines } = renderStats(editor.getDoc());
+  el.stats.textContent = `${cjk + latin} 字 · ${lines} 行`;
+}
+
+/* ------------------------------ 预览 ------------------------------ */
+
+function renderPreviewNow() {
+  renderPreview(el.panePreview, editor.getDoc());
+  // mermaid 出图是异步的：预览渲染完再补一轮
+  if (el.mermaidTimer) clearTimeout(el.mermaidTimer);
+  el.mermaidTimer = setTimeout(() => {
+    el.mermaidTimer = null;
+    renderMermaidBlocks(el.panePreview);
+  }, 60);
+}
+
+function schedulePreview() {
+  if (state.previewTimer) clearTimeout(state.previewTimer);
+  state.previewTimer = setTimeout(() => {
+    state.previewTimer = null;
+    if (currentLayout() !== "edit") renderPreviewNow();
+  }, PREVIEW_DELAY);
+}
+
+// 预览区任务清单点击：勾选状态回写源码（顺序一一对应）
+el.panePreview.addEventListener("click", (event) => {
+  const box = event.target.closest("input[type=checkbox]");
+  if (!box || !el.panePreview.contains(box)) return;
+  const boxes = Array.from(el.panePreview.querySelectorAll(".task-list-item input[type=checkbox]"));
+  const index = boxes.indexOf(box);
+  if (index < 0) return;
+  const next = toggleTaskInSource(editor.getDoc(), index);
+  editor.setDoc(next, { keepHistory: true });
+  renderPreviewNow();
+  updateBody();
+});
+
+/* ------------------------------ 布局模式 ------------------------------ */
+
+function currentLayout() {
+  return document.body.dataset.layout || "split";
+}
+
+function setLayout(mode, { persist = true } = {}) {
+  document.body.dataset.layout = mode;
+  for (const button of el.toolbar.querySelectorAll("[data-mode]")) {
+    button.classList.toggle("on", button.dataset.mode === mode);
+  }
+  if (persist) {
+    try { localStorage.setItem(LAYOUT_KEY, mode); } catch (_error) { /* 忽略 */ }
+  }
+  if (mode !== "edit") renderPreviewNow();
+  if (mode !== "preview") editor.focus();
+}
+
+try {
+  const saved = localStorage.getItem(LAYOUT_KEY);
+  if (saved === "edit" || saved === "split" || saved === "preview") document.body.dataset.layout = saved;
+} catch (_error) { /* 忽略 */ }
+
+el.toolbar.addEventListener("click", (event) => {
+  const cmdButton = event.target.closest("[data-cmd]");
+  if (cmdButton) {
+    editor.commands[cmdButton.dataset.cmd]?.();
+    return;
+  }
+  const modeButton = event.target.closest("[data-mode]");
+  if (modeButton) setLayout(modeButton.dataset.mode);
+});
+
+/* ------------------------------ 帮助弹窗 ------------------------------ */
+
+const HELP_MARKDOWN = `# 欢迎使用 SW Guided Reader 阅读器
+
+这份速览本身就由笔记的渲染管线生成：左栏写 Markdown，右栏实时预览。
+
+## 代码高亮示例
+\`\`\`js
+function hello() {
+console.log('Hello from SW Guided Reader')
+}
+\`\`\`
+
+## Mermaid 流程图
+\`\`\`mermaid
+flowchart LR
+A([用户上传文件]) --> B{格式检测}
+B -- Markdown --> C[渲染预览]
+B -- 其他格式 --> D[提示转换]
+C --> E([导出 / 发布])
+\`\`\`
+
+## LaTeX 数学公式
+行内公式：质能方程 $E = mc^2$，欧拉恒等式 $e^{i\\pi} + 1 = 0$。
+块级公式（二次求根公式）：
+$$
+x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}
+$$
+
+## 任务清单
+- [x] 粘贴 Markdown 源码
+- [x] 代码高亮 / 公式 / 图表实时预览
+- [ ] 在预览里点我这个框试试——勾选会回写源码
+
+> 写完后，可以一键导出为 .md 文件，或留在本子里随时翻阅。
+
+## 支持的功能
+写作博客、README、技术笔记，全部 **GFM（GitHub 风味 Markdown）** 语法：
+| 功能 | 支持情况 |
+| --- | --- |
+| 表格 | ✅ |
+| 任务清单 | ✅ |
+| 代码高亮 | ✅ |
+| 引用块 | ✅ |
+| 数学公式 | ✅ |
+| 流程图 | ✅ |
+| 自动补全 | ✅ 行首输入 mermaid / table / task / code / math / quote |
+
+祝写作愉快 ✍️`;
+
+function showHelp(show) {
+  el.helpModal.hidden = !show;
+  if (show) {
+    renderPreview(el.helpBody, HELP_MARKDOWN);
+    renderMermaidBlocks(el.helpBody);
+  }
+}
+
+el.helpBtn.addEventListener("click", () => showHelp(el.helpModal.hidden));
+el.helpClose.addEventListener("click", () => showHelp(false));
+el.helpModal.addEventListener("click", (event) => {
+  if (event.target === el.helpModal) showHelp(false);
+});
+el.helpDemo.addEventListener("click", () => {
+  showHelp(false);
+  startNewNote({ body: HELP_MARKDOWN });
+});
 
 /* ------------------------------ 基础工具 ------------------------------ */
 
@@ -247,7 +454,7 @@ async function loadBooks() {
   }
 }
 
-/* ------------------------------ 编辑器 ------------------------------ */
+/* ------------------------------ 编辑器状态 ------------------------------ */
 
 function blankNote(seed = null) {
   const note = {
@@ -287,7 +494,9 @@ function collect() {
 function applyNote(note) {
   state.current = note;
   el.title.value = note.title || "";
-  loadLive(note.body || "", { autoFocus: !note.id });
+  editor.setDoc(note.body || "");
+  updateStats();
+  renderPreviewNow();
   if (note.book_source_revision_id) {
     ensureBookOption(note.book_source_revision_id, note.book_title_snapshot);
   }
@@ -312,6 +521,7 @@ function applyNote(note) {
   if (NARROW.matches) showView("editor");
   if (note.id) localStorage.setItem("notes-last", note.id);
   renderList();
+  if (currentLayout() !== "preview") editor.focus();
 }
 
 function showEmptyEditor() {
@@ -323,11 +533,13 @@ function showEmptyEditor() {
   if (NARROW.matches) showView("list");
 }
 
-function startNewNote() {
+function startNewNote(seed = null) {
   if (state.dirty) flush();
-  applyNote(blankNote(contextSeed(readerContext)));
+  const note = blankNote(contextSeed(readerContext));
+  if (seed?.body) note.body = seed.body;
+  applyNote(note);
   state.autoBook = readerContext?.revisionId || null;
-  el.title.focus();
+  if (!seed?.body) el.title.focus();
 }
 
 /* ------------------------------ Reader 阅读位置 ------------------------------ */
@@ -406,217 +618,11 @@ function showView(name) {
   document.body.classList.toggle("view-editor", name === "editor");
 }
 
-/* ------------------------- 实时渲染块编辑器 -------------------------
- * 正文按空行切成语块：非编辑中的块直接渲染 Markdown，光标所在块显示源码；
- * 按Enter提交当前块（立即渲染）并开新块继续写，列表/引用/代码块内回车照常换行；
- * 点击渲染块切到源码编辑，Esc / Ctrl+Enter / 点击其他位置落盘当前块。 */
-
-const live = { blocks: [""], active: -1, lastBody: "" };
-
-// 当前块的编辑框：唯一的 textarea，在块之间移动位置
-const blockEditor = document.createElement("textarea");
-blockEditor.id = "note-text";
-blockEditor.spellcheck = false;
-blockEditor.placeholder = "用 Markdown 记录…";
-el.text = blockEditor;
-
-function bodyText() {
-  return joinBlocks(live.blocks);
-}
-
-function fitEditor() {
-  blockEditor.style.height = "auto";
-  blockEditor.style.height = `${blockEditor.scrollHeight}px`;
-}
-
-function renderBlockView(index) {
-  const div = document.createElement("div");
-  div.className = "markdown-body block-view";
-  div.dataset.block = String(index);
-  const source = live.blocks[index];
-  if (source.trim()) {
-    renderAssistantAnswer(div, source);
-  } else {
-    const hint = document.createElement("p");
-    hint.className = "block-empty-hint";
-    hint.textContent = "（空段落，点击继续写）";
-    div.append(hint);
-  }
-  return div;
-}
-
-function renderLive() {
-  const scroll = el.live.scrollTop;
-  el.live.replaceChildren();
-  for (let index = 0; index < live.blocks.length; index += 1) {
-    if (index === live.active) {
-      blockEditor.value = live.blocks[index];
-      el.live.append(blockEditor);
-    } else {
-      el.live.append(renderBlockView(index));
-    }
-  }
-  el.live.scrollTop = scroll;
-  if (live.active >= 0) fitEditor();
-}
-
-function loadLive(body, { autoFocus = false } = {}) {
-  live.blocks = parseBlocks(body);
-  live.lastBody = bodyText();
-  if (autoFocus) {
-    live.active = 0;
-    renderLive();
-    blockEditor.focus();
-    const end = blockEditor.value.length;
-    blockEditor.setSelectionRange(end, end);
-  } else {
-    live.active = -1;
-    renderLive();
-  }
-}
+/* ------------------------------ 保存 ------------------------------ */
 
 function updateBody() {
-  const body = bodyText();
-  if (body === live.lastBody) return;
-  live.lastBody = body;
   scheduleSave();
 }
-
-// 把当前编辑框内容写回块数组；空块且不止一块时直接移除
-function settleActive() {
-  const text = blockEditor.value;
-  live.blocks[live.active] = text;
-  if (text.trim() === "" && live.blocks.length > 1) live.blocks.splice(live.active, 1);
-}
-
-function commitActive() {
-  if (live.active < 0) return;
-  settleActive();
-  live.active = -1;
-  renderLive();
-  updateBody();
-}
-
-function activate(index, { focus = true } = {}) {
-  if (live.active >= 0 && live.active !== index) {
-    settleActive();
-    const removed = live.blocks[live.active].trim() === "" && live.blocks.length > 1;
-    if (removed) {
-      live.blocks.splice(live.active, 1);
-      if (live.active < index) index -= 1;
-    }
-    updateBody();
-  }
-  index = Math.max(0, Math.min(index, live.blocks.length - 1));
-  live.active = index;
-  renderLive();
-  if (focus) {
-    blockEditor.focus();
-    const end = blockEditor.value.length;
-    blockEditor.setSelectionRange(end, end);
-  }
-}
-
-blockEditor.addEventListener("input", () => {
-  if (live.active < 0) return;
-  live.blocks[live.active] = blockEditor.value;
-  fitEditor();
-  updateBody();
-});
-
-// 回车提交：光标处把当前块切成两段——前半段立即渲染，后半段成为新编辑块
-function splitActiveBlock() {
-  const value = blockEditor.value;
-  const start = blockEditor.selectionStart;
-  const end = blockEditor.selectionEnd;
-  let before = value.slice(0, start);
-  const after = value.slice(end);
-  if (after.trim() === "") {
-    // 后半段为空时，前半段行尾的悬空换行没有意义，修剪掉与 parseBlocks 规范一致
-    before = before.replace(/\n+$/, "");
-  }
-  const at = live.active;
-  live.blocks[at] = before;
-  live.blocks.splice(at + 1, 0, after);
-  live.active = at + 1;
-  if (before.trim() === "") {
-    // 光标前没有内容：丢弃空块，直接编辑后半段
-    live.blocks.splice(at, 1);
-    live.active = at;
-  }
-  renderLive();
-  updateBody();
-  blockEditor.focus();
-  blockEditor.setSelectionRange(0, 0);
-}
-
-blockEditor.addEventListener("keydown", (event) => {
-  if (event.isComposing) return;
-  if (event.key === "Escape" || ((event.ctrlKey || event.metaKey) && event.key === "Enter")) {
-    event.preventDefault();
-    commitActive();
-    return;
-  }
-  if (
-    event.key === "Enter" &&
-    !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
-  ) {
-    const value = blockEditor.value;
-    const pos = blockEditor.selectionStart;
-    const textBefore = value.slice(0, pos);
-    if (insideFence(textBefore)) return; // 代码围栏内：照常换行
-    const lineStart = textBefore.lastIndexOf("\n") + 1;
-    const line = textBefore.slice(lineStart);
-    if (continuesOnEnter(line)) return; // 列表 / 引用 / 表格行：照常换行继续
-    event.preventDefault();
-    splitActiveBlock();
-    return;
-  }
-  if (event.key === "ArrowUp" && !event.shiftKey && live.active > 0) {
-    const before = blockEditor.value.slice(0, blockEditor.selectionStart);
-    if (!before.includes("\n")) {
-      event.preventDefault();
-      activate(live.active - 1);
-    }
-    return;
-  }
-  if (event.key === "ArrowDown" && !event.shiftKey && live.active < live.blocks.length - 1) {
-    const value = blockEditor.value;
-    const after = value.slice(blockEditor.selectionEnd);
-    if (blockEditor.selectionEnd >= value.length || !after.includes("\n")) {
-      event.preventDefault();
-      activate(live.active + 1);
-    }
-  }
-});
-
-el.live.addEventListener("click", (event) => {
-  if (event.target === blockEditor) return;
-  const view = event.target.closest("[data-block]");
-  if (view) {
-    activate(Number(view.dataset.block));
-    return;
-  }
-  // 点在块与块之间或末尾空白：直接写最后一块；最后一块非空则追加一个空段
-  const last = live.blocks.length - 1;
-  const lastEmpty = live.blocks[last].trim() === "";
-  if (lastEmpty || live.active === last) {
-    activate(last);
-  } else {
-    live.blocks.push("");
-    updateBody();
-    activate(live.blocks.length - 1);
-  }
-});
-
-// 点编辑区以外（标题、来源行、底部按钮等）时落盘当前块
-document.addEventListener("pointerdown", (event) => {
-  if (live.active < 0) return;
-  if (el.live.contains(event.target)) return;
-  commitActive();
-});
-
-/* ------------------------------ 保存 ------------------------------ */
 
 function changedFields(values) {
   const current = state.current || {};
@@ -793,7 +799,7 @@ async function exportAll() {
 
 /* ------------------------------ 事件绑定 ------------------------------ */
 
-el.newNote.addEventListener("click", startNewNote);
+el.newNote.addEventListener("click", () => startNewNote());
 el.usePage.addEventListener("click", useReadingPage);
 el.save.addEventListener("click", () => save());
 el.del.addEventListener("click", deleteCurrent);
@@ -830,6 +836,11 @@ document.addEventListener("keydown", (event) => {
   if (meta && event.key.toLowerCase() === "s") {
     event.preventDefault();
     save();
+    return;
+  }
+  if (event.key === "Escape" && !el.helpModal.hidden) {
+    event.preventDefault();
+    showHelp(false);
     return;
   }
   if (event.key === "Escape" && NARROW.matches && document.body.classList.contains("view-editor")) {
@@ -870,6 +881,9 @@ NARROW.addEventListener("change", () => {
 /* ------------------------------ 启动 ------------------------------ */
 
 async function boot() {
+  // 窄窗（浮层 460px / 小窗 520px）默认只显示编辑，宽窗默认分屏
+  const defaultLayout = window.innerWidth >= 860 ? "split" : "edit";
+  setLayout(document.body.dataset.layout || defaultLayout, { persist: false });
   renderContextHint();
   await loadBooks();
   await loadList();
@@ -880,7 +894,7 @@ async function boot() {
     if (target) await selectNote(target.id);
   }
   if (!state.current) {
-    // 从 Reader 抽屉进来且本子上还没有笔记：直接开一张带页码的草稿，省掉一次点击
+    // 从 Reader 浮层进来且本子上还没有笔记：直接开一张带页码的草稿，省掉一次点击
     if (EMBED) startNewNote();
     else showEmptyEditor();
   }

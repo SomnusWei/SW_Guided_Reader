@@ -18,6 +18,8 @@ from pathlib import Path
 FILE_NAME = "settings.json"
 THEMES = ("light", "dark", "system")
 DEFAULT_THEME = "system"
+# 书库视图：grid = 一行 6 列封面网格（默认），list = 行式列表
+LIBRARY_VIEWS = ("grid", "list")
 # 明确的系统目录黑名单（与资料库挂载的判定保持同一口径）
 FORBIDDEN_ROOTS = (
     "c:\\windows",
@@ -148,6 +150,68 @@ class ReaderSettings:
             "bytes": total,
             "free_bytes": usage.free,
         }
+
+    # ---------- 书库视图偏好 ----------
+
+    def library_view(self) -> str:
+        """书库默认「封面网格」；只有用户主动切到列表才记 list。
+
+        存在这里而不是 localStorage：sidecar 每次启动端口随机，origin 随之改变，
+        localStorage 跨次启动就失效了（WebView2 按 origin 分区）。
+        """
+        value = (self.load().get("library") or {}).get("view")
+        return value if value in LIBRARY_VIEWS else LIBRARY_VIEWS[0]
+
+    def set_library_view(self, view: str) -> str:
+        if view not in LIBRARY_VIEWS:
+            raise SettingsError("书库视图只支持 grid / list。")
+        data = self.load()
+        library = dict(data.get("library") or {})
+        library["view"] = view
+        data["library"] = library
+        self._save(data)
+        return view
+
+    # ---------- 教材检索（2.1） ----------
+
+    @staticmethod
+    def textbook_defaults() -> dict:
+        return {"enabled": True, "scope": "slim", "custom_files": []}
+
+    def textbook_settings(self) -> dict:
+        saved = self.load().get("textbook_search")
+        merged = {**self.textbook_defaults()}
+        if isinstance(saved, dict):
+            if isinstance(saved.get("enabled"), bool):
+                merged["enabled"] = saved["enabled"]
+            if saved.get("scope") in ("slim", "standard", "custom"):
+                merged["scope"] = saved["scope"]
+            if isinstance(saved.get("custom_files"), list):
+                merged["custom_files"] = [str(item) for item in saved["custom_files"]][:5000]
+        return merged
+
+    def set_textbook_settings(self, payload: dict) -> dict:
+        """只接受 enabled / scope / custom_files 三个键，其余忽略。写盘前整体校验。"""
+        if not isinstance(payload, dict):
+            raise SettingsError("设置内容格式不正确。")
+        data = self.load()
+        current = self.textbook_settings()
+        if "enabled" in payload:
+            if not isinstance(payload["enabled"], bool):
+                raise SettingsError("检索开关只能是 true / false。")
+            current["enabled"] = payload["enabled"]
+        if "scope" in payload:
+            if payload["scope"] not in ("slim", "standard", "custom"):
+                raise SettingsError("索引范围只能是 slim / standard / custom。")
+            current["scope"] = payload["scope"]
+        if "custom_files" in payload:
+            files = payload["custom_files"]
+            if not isinstance(files, list) or not all(isinstance(item, str) for item in files):
+                raise SettingsError("自定义文件清单格式不正确。")
+            current["custom_files"] = files[:5000]
+        data["textbook_search"] = current
+        self._save(data)
+        return current
 
     # ---------- 引导标记 ----------
 

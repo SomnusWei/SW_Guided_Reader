@@ -212,7 +212,9 @@ button, label { -webkit-tap-highlight-color: transparent; }
 .plugin-actions { display: contents; }
 /* 插件弹窗：与 Reader 同源，但插件页拿不到 token，只是一块只读静态页 */
 .plugin-dialog {
-  width: min(980px, 92vw); height: min(720px, 86vh); max-width: 92vw; max-height: 86vh;
+  width: min(var(--plugin-dialog-width, 980px), 92vw);
+  height: min(var(--plugin-dialog-height, 720px), 86vh);
+  max-width: 92vw; max-height: 86vh;
   padding: 0; overflow: hidden; color: var(--t-eee9df); background: var(--t-232a27);
   border: 1px solid color-mix(in srgb, var(--t-ffffff) 12%, transparent); border-radius: 12px;
   box-shadow: 0 24px 60px rgb(0 0 0 / 45%);
@@ -230,6 +232,44 @@ button, label { -webkit-tap-highlight-color: transparent; }
 }
 .plugin-dialog-close:hover { background: color-mix(in srgb, var(--t-ffffff) 10%, transparent); }
 .plugin-frame { display: block; width: 100%; height: calc(100% - 38px); border: 0; background: var(--t-ffffff); }
+/* 插件浮层（overlay）：铺在正文上方的一层透明 iframe，本身不吃指针事件，
+   只有左侧拖动条接住拖动再转发给插件页——否则会挡住选字、划线与翻页。 */
+.plugin-overlay-host {
+  position: fixed; z-index: 12; overflow: hidden; pointer-events: none;
+}
+.plugin-overlay-host[hidden] { display: none; }
+.plugin-overlay-item { position: absolute; inset: 0; pointer-events: none; }
+.plugin-overlay-frame {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  border: 0; background: transparent; color-scheme: light dark;
+  pointer-events: none;
+}
+.plugin-overlay-grab {
+  position: absolute; top: 0; bottom: 0; width: 56px;
+  pointer-events: auto; cursor: ns-resize; touch-action: none;
+  background: transparent; -webkit-user-select: none; user-select: none;
+}
+.plugin-overlay-grab::after {
+  content: ""; position: absolute; inset: 0 0 0 auto; width: 2px;
+  background: color-mix(in srgb, var(--t-8a6b1e) 18%, transparent); opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+.plugin-overlay-grab:is(:hover, .is-dragging)::after { opacity: 1; }
+/* 阅读尺开关是文字按钮，不能沿用 marks-toggle 的 32px 方形图标盒——
+   否则「收起阅读尺」在 32px 里 nowrap 溢出，压到左边的「问 AI」（2026-11-01 真机实测）。
+   screens.css 的 #reader .toolbar :is(...,#inline-more) 借 ID 拿到 (2,1,0) 且后加载，
+   这里用 #reader .toolbar #reader-more-menu #plugin-overlay-toggle (3,1,0) 稳压。 */
+#reader .toolbar #reader-more-menu #plugin-overlay-toggle {
+  width: auto; min-width: 30px; height: 30px; margin-left: 4px;
+  padding: 0 10px; white-space: nowrap; font-size: 11px; font-weight: 750;
+}
+#reader .toolbar #reader-more-menu #plugin-overlay-toggle[aria-pressed="false"] { opacity: .62; }
+/* window 插件的「···」菜单入口（manifest 声明 menu.label）：
+   同一套三级选择器 + 自适应宽度，别让长文案在 32px 方盒里溢出 */
+#reader .toolbar #reader-more-menu .plugin-menu-entry {
+  width: auto; min-width: 30px; height: 30px; margin-left: 4px;
+  padding: 0 10px; white-space: nowrap; font-size: 11px; font-weight: 750;
+}
 .selection-action-row button, .note-editor button {
   padding: 7px 9px; cursor: pointer; color: var(--t-eee9df); background: transparent;
   border: 0; border-radius: 5px; font-size: 11px; font-weight: 750; white-space: nowrap;
@@ -498,49 +538,50 @@ button, label { -webkit-tap-highlight-color: transparent; }
 .mark-note { margin: 7px 0 0; color: var(--t-756448); font-size: 11px; white-space: pre-wrap; }
 .mark-remove { margin-top: 8px; padding: 3px 0; cursor: pointer; color: var(--t-95453c); background: none; border: 0; font-size: 10px; font-weight: 800; }
 .marks-empty { margin: 16px 2px 3px; color: var(--t-898277); font: 12px var(--font-ui); }
-/* ---------- 笔记抽屉：右侧 dock，内嵌独立笔记页（压窄 PDF 列而非盖住） ---------- */
-.reader.notes-open { grid-template-columns: minmax(0, 1fr) var(--notes-width, 460px); }
+/* ---------- 笔记浮层弹窗：自由拖动 / 缩放 / 可置顶，盖在阅读内容之上 ---------- */
 .notes-panel {
-  z-index: 7; position: relative; grid-column: 2; grid-row: 2;
-  display: flex; flex-direction: column; min-width: 0; min-height: 0;
-  background: color-mix(in srgb, var(--t-faf8f2) 99%, transparent); border-left: 1px solid var(--t-c9c1b1);
-  box-shadow: -8px 0 24px rgb(52 46 34 / 10%);
+  position: fixed; z-index: 7;
+  top: 84px; right: 28px; width: 620px; height: 640px; min-width: 320px; min-height: 300px;
+  display: flex; flex-direction: column; min-height: 0; overflow: visible;
+  background: color-mix(in srgb, var(--t-faf8f2) 99%, transparent);
+  border: 1px solid var(--t-c9c1b1); border-radius: 12px;
+  box-shadow: 0 14px 44px rgb(52 46 34 / 22%);
 }
+.notes-panel.pinned { z-index: 30; box-shadow: 0 18px 56px rgb(52 46 34 / 30%); }
 .notes-panel-heading {
   display: flex; flex: none; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 9px 10px 8px 14px; border-bottom: 1px solid var(--t-e4dfd4);
+  padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--t-e4dfd4);
+  cursor: move; user-select: none; touch-action: none;
 }
 .notes-panel-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .notes-panel-title strong { color: var(--t-2b2a24); font-size: 14px; }
 .notes-panel-context {
   overflow: hidden; color: var(--t-857e70); font-size: 11px; text-overflow: ellipsis; white-space: nowrap;
 }
-.notes-panel-heading button {
+.notes-panel-tools { display: flex; flex: none; align-items: center; gap: 4px; }
+.notes-panel-tools button {
   flex: none; width: 26px; height: 26px; padding: 0; cursor: pointer; color: var(--t-756d60);
-  background: transparent; border: 0; border-radius: 6px; font-size: 19px; line-height: 1;
+  background: transparent; border: 0; border-radius: 6px; font-size: 14px; line-height: 1;
 }
-.notes-panel-heading button:hover { color: var(--t-2b2a24); background: var(--t-ece7db); }
+.notes-panel-tools button:hover { color: var(--t-2b2a24); background: var(--t-ece7db); }
+.notes-pin[aria-pressed="true"] { color: var(--t-8a6420); background: var(--t-f3e8cf); }
 .notes-panel-hint {
   flex: none; margin: 0; padding: 6px 14px 7px; color: var(--t-8b8477); font-size: 10.5px;
   border-bottom: 1px solid var(--t-efeadf);
 }
-.notes-frame { flex: 1; width: 100%; min-height: 0; background: var(--t-faf8f2); border: 0; }
-/* 笔记与问 AI 同时打开：左 PDF · 中间笔记 · 右侧 AI，各自独占一列 */
-.reader.notes-open.assistant-dock-open:not(.assistant-expanded) {
-  grid-template-columns: minmax(0, 1fr) clamp(300px, 25vw, 430px) min(var(--assistant-dock-width, 410px), 34vw);
-}
-.reader.notes-open.assistant-dock-open:not(.assistant-expanded) .notes-panel { grid-column: 2; }
-.reader.notes-open.assistant-dock-open:not(.assistant-expanded) .assistant-panel:not(.assistant-overlay-open) {
-  grid-column: 3;
-}
-/* 窗口偏窄时不再挤压 PDF：抽屉改成右侧浮层，阅读区保持可读宽度 */
-@media (max-width: 900px) {
-  .reader.notes-open { grid-template-columns: minmax(0, 1fr); }
-  .reader.notes-open .notes-panel {
-    position: fixed; top: 68px; right: 0; bottom: 0; width: min(420px, 94vw);
-    box-shadow: -10px 0 32px rgb(52 46 34 / 20%);
-  }
-}
+.notes-frame { flex: 1; width: 100%; min-height: 0; background: var(--t-faf8f2); border: 0; border-radius: 0 0 12px 12px; }
+
+/* 缩放手柄：四边 + 四角，视觉上透明但热区够大 */
+.rz { position: absolute; z-index: 2; }
+.rz-n, .rz-s { left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+.rz-n { top: -3px; } .rz-s { bottom: -3px; }
+.rz-e, .rz-w { top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
+.rz-e { right: -3px; } .rz-w { left: -3px; }
+.rz-ne, .rz-nw, .rz-se, .rz-sw { width: 14px; height: 14px; }
+.rz-ne { top: -4px; right: -4px; cursor: nesw-resize; }
+.rz-nw { top: -4px; left: -4px; cursor: nwse-resize; }
+.rz-se { bottom: -4px; right: -4px; cursor: nwse-resize; }
+.rz-sw { bottom: -4px; left: -4px; cursor: nesw-resize; }
 .assistant-panel {
   z-index: 7; position: fixed; top: 68px; right: 0; bottom: 0;
   width: min(var(--assistant-dock-width, 410px), calc(100vw - 24px));
@@ -694,6 +735,12 @@ button, label { -webkit-tap-highlight-color: transparent; }
   font-size: 10px; font-weight: 750;
 }
 .assistant-first-turn button:disabled { cursor: not-allowed; opacity: .5; }
+/* 自由提问（不选文字）：多行输入占满整行，按钮落在右下，和选区表单同一套外壳 */
+.assistant-free-turn { align-items: end; background: var(--t-f7f1e4); }
+.assistant-free-turn textarea { min-height: 58px; }
+.assistant-free-turn .assistant-skill-bar { order: -2; }
+.assistant-free-turn .assistant-model-control { grid-column: 1 / -1; }
+.assistant-free-turn.unavailable textarea { color: var(--t-777064); }
 .assistant-readiness {
   grid-column: 1 / -1; margin: 0; padding-top: 7px; color: var(--t-843e37);
   border-top: 1px solid var(--t-dfd1b7); font-size: 10px; line-height: 1.45;
@@ -1307,4 +1354,93 @@ button, label { -webkit-tap-highlight-color: transparent; }
   padding: 3px 8px; font-size: 11px; font-family: inherit;
   border: 1px solid var(--line, rgba(0,0,0,.15)); border-radius: 6px;
   background: transparent; cursor: pointer; color: var(--danger, var(--t-b91c1c));
+}
+
+/* ---------- 2.1 教材检索：出处 chip / 出处条 / 出处面板 / 设置 ---------- */
+/* chip 的文字保留方括号（与原文 [n] 完全一致），所以样式只做"小一号的强调"，
+   不改字面，避免摘录时可见文本与源码区间对不上。 */
+.assistant-citation {
+  display: inline-block; min-width: 15px; margin: 0 1px; padding: 0 3px;
+  cursor: pointer; color: var(--green); background: color-mix(in srgb, var(--green) 12%, transparent);
+  border: 0; border-radius: 3px; font: 600 .82em/1.6 var(--font-ui); vertical-align: baseline;
+}
+.assistant-citation:hover { background: color-mix(in srgb, var(--green) 24%, transparent); }
+.assistant-citation-bar { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0 8px; }
+.assistant-citation-item {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 7px 2px 3px;
+  cursor: pointer; overflow: hidden; color: var(--muted); background: color-mix(in srgb, var(--ink) 4%, transparent);
+  border: 1px solid var(--line); border-radius: 999px; font: 500 10.5px/1.5 var(--font-ui); text-align: left;
+}
+.assistant-citation-item:hover { color: var(--green); border-color: color-mix(in srgb, var(--green) 42%, transparent); }
+.assistant-citation-index {
+  display: inline-grid; place-items: center; min-width: 15px; height: 15px; padding: 0 3px;
+  color: var(--paper); background: var(--green); border-radius: 999px; font-size: 9.5px; font-weight: 700;
+}
+.assistant-citation-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.assistant-retrieval-note { margin: 0 0 8px; color: var(--muted); font: 11px/1.5 var(--font-ui); }
+.assistant-retrieval-link {
+  padding: 0; cursor: pointer; color: var(--green); background: none; border: 0;
+  border-bottom: 1px dashed color-mix(in srgb, var(--green) 55%, transparent); font: inherit;
+}
+
+.citation-dialog {
+  display: flex; flex-direction: column; width: min(680px, 92vw); max-height: min(76vh, 620px);
+  padding: 0; overflow: hidden; color: var(--ink); background: var(--paper);
+  border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 24px 60px rgb(0 0 0 / 32%);
+}
+/* display:flex 会顶掉浏览器「未打开的 dialog 不显示」的默认规则，必须显式补回，
+   否则关着的出处弹窗会以绝对定位常驻页面顶部（2026-10-31 真机反馈）。 */
+.citation-dialog:not([open]) { display: none; }
+.citation-dialog::backdrop { background: color-mix(in srgb, var(--ink) 38%, transparent); }
+.citation-dialog-bar {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+  padding: 11px 8px 9px 15px; background: color-mix(in srgb, var(--ink) 4%, transparent);
+  border-bottom: 1px solid var(--line);
+}
+.citation-dialog-heading { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.citation-dialog-title { font: 700 13px/1.4 var(--font-ui); }
+.citation-dialog-source {
+  overflow: hidden; color: var(--muted); font: 11px/1.45 var(--font-ui); text-overflow: ellipsis; white-space: nowrap;
+}
+.citation-dialog-close {
+  width: 28px; height: 24px; cursor: pointer; color: var(--muted); background: transparent;
+  border: 0; border-radius: 6px; font-size: 16px; line-height: 1;
+}
+.citation-dialog-close:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.citation-dialog-body { flex: 1; padding: 14px 16px 6px; overflow: auto; }
+.citation-dialog-text {
+  margin: 0; color: var(--ink); font: 14.5px/1.95 "Songti SC", "SimSun", "Noto Serif CJK SC", serif;
+  white-space: pre-wrap; word-break: break-word;
+}
+.citation-dialog-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 9px 14px; border-top: 1px solid var(--line);
+}
+.citation-dialog-actions button {
+  padding: 5px 10px; cursor: pointer; color: var(--green); background: color-mix(in srgb, var(--green) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--green) 32%, transparent); border-radius: 6px;
+  font: 600 11px/1.5 var(--font-ui);
+}
+.citation-dialog-actions button:hover { background: color-mix(in srgb, var(--green) 18%, transparent); }
+.citation-dialog-hint { flex: 1; min-width: 120px; color: var(--muted); font: 10.5px/1.5 var(--font-ui); }
+
+.textbook-toggle { display: flex; align-items: center; gap: 8px; margin: 6px 0 10px; color: var(--ink); font: 12px var(--font-ui); }
+.textbook-toggle input { accent-color: var(--green); }
+.textbook-scopes { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.textbook-scope {
+  display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; cursor: pointer;
+  color: var(--ink); background: color-mix(in srgb, var(--ink) 3%, transparent);
+  border: 1px solid var(--line); border-radius: 7px; font: 11px/1.45 var(--font-ui);
+}
+.textbook-scope input { margin: 0 0 2px; accent-color: var(--green); }
+.textbook-scope strong { font-size: 11.5px; }
+.textbook-scope span { color: var(--muted); }
+.textbook-scope:has(input:checked) { border-color: color-mix(in srgb, var(--green) 46%, transparent); background: color-mix(in srgb, var(--green) 8%, transparent); }
+.textbook-progress { width: 100%; height: 5px; margin: 4px 0 8px; accent-color: var(--green); }
+.textbook-candidates { margin-top: 10px; color: var(--muted); font: 11px var(--font-ui); }
+.textbook-candidates summary { cursor: pointer; color: var(--green); }
+.textbook-file-list { display: flex; flex-wrap: wrap; gap: 4px; max-height: 190px; margin-top: 6px; overflow: auto; }
+.textbook-file-list span {
+  padding: 1px 6px; color: var(--muted); background: color-mix(in srgb, var(--ink) 4%, transparent);
+  border-radius: 999px; font-size: 10.5px;
 }

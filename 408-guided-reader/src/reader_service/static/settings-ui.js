@@ -77,7 +77,7 @@ export function createOcrBanner() {
 
 export function createSettingsUI({
   api, revisionId, announce, skillsSection, aiKeysSection, shortcutsSection, pluginsSection,
-  themeController, onSyncNow, onSyncStateChange,
+  textbookSection, themeController, onSyncNow, onSyncStateChange,
 }) {
   const dialog = document.createElement("dialog");
   dialog.id = "settings-dialog";
@@ -127,7 +127,10 @@ export function createSettingsUI({
   function onTabShown(id) {
     if (id === "plugins") pluginsSection?.refresh?.();
     if (id === "skills") skillsSection?.refresh?.();
-    if (id === "ai") aiKeysSection?.refresh?.();
+    if (id === "ai") {
+      aiKeysSection?.refresh?.();
+      textbookSection?.refresh?.();
+    }
     if (id === "shortcuts") shortcutsSection?.refresh?.();
     if (id === "general") load();
     if (id === "about") loadAbout();
@@ -339,6 +342,9 @@ export function createSettingsUI({
   });
   addTab("ai", "AI 设置", (panel) => {
     if (aiKeysSection) panel.append(aiKeysSection.element);
+    // 教材检索是"回答依据"的设置，挂在 AI 设置下面：2.0 的 §13.13 #3 就是给
+    // 2.1 预留这个容器，现在只填内容，不动信息架构。
+    if (textbookSection) panel.append(textbookSection.element);
   });
   addTab("shortcuts", "快捷键", (panel) => {
     if (shortcutsSection) panel.append(shortcutsSection.element);

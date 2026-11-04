@@ -4,19 +4,19 @@ import base64
 import json
 import os
 import socket
-import struct
 import threading
 import urllib.error
 import urllib.request
-import zlib
-from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-import numpy as np
-
 from .contracts import DetectedLine, PagePreparationError
-from .geometry import clamp, normalize_quad
+from .ocr_boxes import (  # noqa: F401  (encode_png 是对外约定，测试与外部脚本按名引用)
+    OcrImageError,
+    clean_blocks,
+    encode_png,
+    translate_block,
+)
 
 
 class UmiOcrError(RuntimeError):
@@ -109,20 +109,7 @@ class UmiOcrClient:
         data = result.get("data")
         if result.get("code") != 100 or not isinstance(data, list):
             raise UmiOcrError(f"Umi-OCR returned an unexpected response: {result!r}")
-        blocks = []
-        for item in data:
-            if not isinstance(item, dict):
-                continue
-            text = str(item.get("text", ""))
-            box = item.get("box")
-            if not text.strip() or not isinstance(box, list) or len(box) != 4:
-                continue
-            blocks.append({
-                "text": text,
-                "box": [[float(point[0]), float(point[1])] for point in box],
-                "score": clamp(item.get("score", 1.0)),
-            })
-        return blocks
+        return clean_blocks(data)
 
     def _post_with_retry(self, payload: bytes) -> dict:
         attempts = 2
@@ -146,42 +133,6 @@ class UmiOcrClient:
             return json.loads(response.read().decode("utf-8"))
 
 
-def encode_png(image) -> bytes:
-    """Encode a numpy page image (BGR/BGRA/gray) as a PNG without Pillow."""
-    array = np.asarray(image)
-    if array.ndim == 3 and array.shape[2] >= 3:
-        array = array[:, :, :3, ...][:, :, ::-1]  # pypdfium2 renders BGR(A); PNG wants RGB
-        color_type, channels = 2, 3
-    elif array.ndim == 2:
-        color_type, channels = 0, 1
-    else:
-        raise UmiOcrError(f"Unsupported page image shape: {array.shape}")
-    if array.dtype != np.uint8:
-        array = np.clip(array, 0, 255).astype(np.uint8)
-    height, width = array.shape[:2]
-    array = np.ascontiguousarray(array)
-    stride = width * channels
-    raw = array.tobytes()
-    scanlines = b"".join(
-        b"\x00" + raw[offset : offset + stride] for offset in range(0, len(raw), stride)
-    )
-    compressed = zlib.compress(scanlines, 6)
-
-    def chunk(tag: bytes, data: bytes) -> bytes:
-        return (
-            struct.pack(">I", len(data)) + tag + data
-            + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
-        )
-
-    header = struct.pack(">IIBBBBB", width, height, 8, color_type, 0, 0, 0)
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", header)
-        + chunk(b"IDAT", compressed)
-        + chunk(b"IEND", b"")
-    )
-
-
 class UmiOcrEngine:
     """Foundation OcrEngine backed by an external Umi-OCR HTTP service."""
 
@@ -202,42 +153,15 @@ class UmiOcrEngine:
                 "OCR_UNAVAILABLE", "Umi-OCR is disabled by configuration"
             )
         width, height = page_size
-        png = encode_png(page_image)
+        try:
+            png = encode_png(page_image)
+        except OcrImageError as exc:
+            raise PagePreparationError("OCR_FAILED", str(exc)) from exc
         try:
             blocks = self._client.recognize_png(png)
         except UmiOcrError as exc:
             raise PagePreparationError("OCR_UNAVAILABLE", str(exc)) from exc
-        return [_translate_block(block, width, height) for block in blocks]
-
-
-def _translate_block(block: dict, width: int, height: int) -> DetectedLine:
-    box = block["box"]
-    text = block["text"]
-    cells = _even_cells(box, text, width)
-    return DetectedLine(
-        quad=normalize_quad(box, width, height),
-        text=text,
-        confidence=block["score"],
-        cells=cells,
-    )
-
-
-def _even_cells(box, text: str, width: int):
-    """Umi-OCR gives whole-block geometry only; distribute cells evenly in x."""
-    length = len(text)
-    if not length:
-        return ()
-    xs = [float(point[0]) for point in box]
-    x0, x1 = min(xs), max(xs)
-    return tuple(
-        (
-            clamp((x0 + (x1 - x0) * index / length) / width),
-            clamp((x0 + (x1 - x0) * (index + 1) / length) / width),
-            index,
-            index + 1,
-        )
-        for index in range(length)
-    )
+        return [translate_block(block, width, height) for block in blocks]
 
 
 def umi_availability(config: UmiOcrConfig | None = None) -> dict:

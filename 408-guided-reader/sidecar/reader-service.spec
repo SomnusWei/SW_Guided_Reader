@@ -40,6 +40,10 @@ def _include_tree(name):
 
 _include_tree("default-skills")
 _include_tree("plugins")
+# 2.2 内置 OCR：RapidOCR-json 引擎 + PP-OCRv4 权重（约 32MB）。
+# FoundationService 的 rapid_ocr 按 appbase.find_bundled_dir("ocr-engine") 定位，
+# 在 onedir 下即 _internal/ocr-engine/RapidOCR-json/。
+_include_tree("ocr-engine")
 
 binaries = collect_dynamic_libs("pypdfium2")
 

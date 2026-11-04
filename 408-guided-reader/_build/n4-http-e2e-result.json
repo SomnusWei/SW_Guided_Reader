@@ -1,0 +1,141 @@
+{
+  "scope": "slim",
+  "data_dir": "(已清理)",
+  "steps": [
+    {
+      "step": "初始状态",
+      "result": {
+        "http": 200,
+        "status": "not_indexed",
+        "mounted": true,
+        "root": "C:\\Users\\somnu\\.workbuddy\\skills\\yixue-zonghe\\中医教材",
+        "scope": "slim",
+        "built": false
+      }
+    },
+    {
+      "step": "候选文件",
+      "result": {
+        "http": 200,
+        "mounted": true,
+        "counts": {
+          "standard": 724,
+          "slim": 35
+        },
+        "bytes": {
+          "standard": 217163108,
+          "slim": 52125385
+        }
+      }
+    },
+    {
+      "step": "保存设置",
+      "result": {
+        "http": 200,
+        "settings": {
+          "enabled": true,
+          "scope": "slim",
+          "custom_files": []
+        }
+      }
+    },
+    {
+      "step": "拒绝非法范围",
+      "result": {
+        "http": 400,
+        "code": "INVALID_TEXTBOOK_SETTINGS"
+      }
+    },
+    {
+      "step": "开始建索引",
+      "result": {
+        "http": 202,
+        "started": true
+      }
+    },
+    {
+      "step": "重复点击",
+      "result": {
+        "http": 409,
+        "started": false
+      }
+    },
+    {
+      "step": "建索引完成",
+      "result": {
+        "status": "used",
+        "state": "done",
+        "seconds": 18.8,
+        "chunks": 51493,
+        "documents": 35,
+        "bytes": 262279168,
+        "chars": 20275550,
+        "errors": []
+      }
+    },
+    {
+      "step": "索引实况",
+      "result": {
+        "file": "index-1dd468e5.sqlite3",
+        "bytes": 262279168,
+        "documents": 35,
+        "chunks": 51493,
+        "fts_2char_hits": 2636
+      }
+    },
+    {
+      "step": "取一段原文",
+      "result": {
+        "http": 200,
+        "chunk_id": 7501,
+        "title": "太平惠民和剂局方",
+        "heading": "桂枝汤",
+        "chars": 192,
+        "exists": true
+      }
+    },
+    {
+      "step": "取不存在的片段",
+      "result": {
+        "http": 404,
+        "error": "片段不存在（索引可能已重建）。"
+      }
+    },
+    {
+      "step": "缺少 chunk_id 时拒绝",
+      "result": {
+        "http": 400,
+        "error": "'chunk_id'"
+      }
+    },
+    {
+      "step": "关闭检索",
+      "result": {
+        "http": 200,
+        "status": "disabled",
+        "enabled": false
+      }
+    },
+    {
+      "step": "清理索引",
+      "result": {
+        "http": 200,
+        "status": "disabled",
+        "files": 1,
+        "bytes": 262279168
+      }
+    }
+  ],
+  "build_seconds": 18.8,
+  "ok": true,
+  "sidecar_tail": [
+    "127.0.0.1 200",
+    "127.0.0.1 200",
+    "127.0.0.1 404",
+    "127.0.0.1 400",
+    "127.0.0.1 200",
+    "127.0.0.1 200",
+    "127.0.0.1 200",
+    "127.0.0.1 200"
+  ]
+}

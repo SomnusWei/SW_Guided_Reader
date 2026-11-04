@@ -434,6 +434,18 @@ fn open_notes(app: AppHandle, state: State<'_, ReaderState>) -> Result<String, S
     Ok(notes_url(&url))
 }
 
+/// 独立笔记小窗的 OS 级置顶开关：置顶后始终浮在其他应用（含 Reader）之上。
+#[tauri::command]
+fn set_notes_always_on_top(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let window = app
+        .get_webview_window("notes")
+        .ok_or_else(|| "笔记窗口未打开".to_string())?;
+    window
+        .set_always_on_top(enabled)
+        .map_err(|error| format!("设置笔记窗口置顶失败：{error}"))?;
+    Ok(enabled)
+}
+
 /// 前端入口：确保 Reader 运行，然后在应用内窗口打开（不调用系统浏览器）。
 #[tauri::command]
 fn open_reader(app: AppHandle, state: State<'_, ReaderState>) -> Result<String, String> {
@@ -478,7 +490,8 @@ pub fn run() {
             open_reader,
             reader_url,
             reader_status,
-            open_notes
+            open_notes,
+            set_notes_always_on_top
         ])
         .on_window_event(|window, event| {
             // 关闭按钮 = 隐藏到托盘，不退出应用；托盘菜单"完全退出"才真正退出。
