@@ -499,12 +499,21 @@ export function providerOptionLabel(status) {
   return status?.model ? `${name} · ${status.model}` : name;
 }
 
-// Visual adapter only: the original select remains the value/change/disabled owner.
-export function createAssistantModelMenu(select) {
-  return createComposerChoice(select, {id:'assistant-model', label:'当前 AI 模型'});
+export function balanceOptionText(info) {
+  if (!info) return '（余额：查询中…）';
+  if (!info.supported) return '（余额：不支持查询）';
+  if (!info.ok) return '（余额：查询失败）';
+  return `（余额：${info.text}）`;
 }
 
-export function createComposerChoice(select, {id, label, names = {}}) {
+// Visual adapter only: the original select remains the value/change/disabled owner.
+// `balances` is an optional getter: provider -> {supported, ok, text}，用于在每个
+// 选项里显示该模型的账户余额（余额文本由 app.js 统一格式化）。
+export function createAssistantModelMenu(select, balances = null) {
+  return createComposerChoice(select, {id:'assistant-model', label:'当前 AI 模型', balances});
+}
+
+export function createComposerChoice(select, {id, label, names = {}, balances = null}) {
   const wrapper = node('div', '', 'assistant-model-menu');
   const trigger = node('button', '', 'composer-choice-trigger'); trigger.type = 'button'; trigger.id = `${id}-trigger`;
   trigger.setAttribute('aria-label', label); trigger.setAttribute('aria-haspopup', 'listbox');
@@ -522,11 +531,21 @@ export function createComposerChoice(select, {id, label, names = {}}) {
   }
   function sync() {
     trigger.textContent = optionLabel() || names[select.value] || label;
-    trigger.disabled = false; trigger.title = select.title;
+    // 一个可用选项都没有（例如未配置任何 API Key）时，别让触发器看起来能点。
+    const nothingSelectable = select.options.length > 0
+      && [...select.options].every(option => option.disabled);
+    trigger.disabled = nothingSelectable; trigger.title = select.title;
     list.replaceChildren(...[...select.options].map(option => {
       const item = node('button', option.textContent); item.type = 'button'; item.tabIndex = -1;
       item.setAttribute('role','option'); item.setAttribute('aria-selected',String(option.selected));
       item.disabled = option.disabled || select.disabled; item.dataset.value = option.value;
+      if (balances && option.value) {
+        const info = balances(option.value);
+        if (info) {
+          const balance = node('small', balanceOptionText(info), 'composer-choice-balance');
+          item.append(balance);
+        }
+      }
       item.onclick = () => {
         if(select.disabled || option.disabled) {close(); return;}
         select.value = option.value; close(true);

@@ -5,6 +5,17 @@
 // 安装 = 把 zip 原样 POST 过去，由服务端校验 manifest / 后缀 / 大小 / 路径穿越。
 
 const SOURCE_LABEL = { bundled: "随包", user: "自装" };
+// 阅读尺浮标贴左/右纸边：与浮层宿主 plugin-overlay.js 共用同一把钥匙与事件名。
+const GRAB_SIDE_KEY = "reading-ruler-grab-side";
+const GRAB_SIDE_EVENT = "lt-ruler-side-change";
+
+function readGrabSide() {
+  try {
+    return localStorage.getItem(GRAB_SIDE_KEY) === "right" ? "right" : "left";
+  } catch {
+    return "left";
+  }
+}
 
 export function createPluginsSettings({ api, announce = () => {}, onOpen = null, onChanged = () => {} } = {}) {
   const section = document.createElement("section");
@@ -74,6 +85,38 @@ export function createPluginsSettings({ api, announce = () => {}, onOpen = null,
       ? `不可用：${plugin.problem}`
       : plugin.description || (plugin.actions || []).map((action) => action.label).join(" / ");
     info.append(title, meta, description);
+
+    // 阅读尺：浮标贴 PDF 纸面的左边还是右边（默认左边）。
+    if (plugin.id === "reading-ruler") {
+      const picker = document.createElement("div");
+      picker.className = "plugin-side-picker";
+      const pickerLabel = document.createElement("span");
+      pickerLabel.textContent = "浮标位置";
+      const options = document.createElement("div");
+      options.className = "plugin-side-options";
+      for (const [value, text] of [["left", "页面左边"], ["right", "页面右边"]]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.side = value;
+        button.textContent = text;
+        button.setAttribute("aria-pressed", String(readGrabSide() === value));
+        button.title = value === "left"
+          ? "浮标贴在 PDF 纸面左侧边线旁"
+          : "浮标贴在 PDF 纸面右侧边线旁";
+        button.addEventListener("click", () => {
+          try { localStorage.setItem(GRAB_SIDE_KEY, value); } catch { /* 隐私模式下仅本次有效 */ }
+          for (const item of options.querySelectorAll("button")) {
+            item.setAttribute("aria-pressed", String(item.dataset.side === value));
+          }
+          window.dispatchEvent(new CustomEvent(GRAB_SIDE_EVENT, { detail: { side: value } }));
+          status.textContent = `阅读尺浮标已移到页面${value === "left" ? "左" : "右"}边。`;
+          announce?.(status.textContent);
+        });
+        options.append(button);
+      }
+      picker.append(pickerLabel, options);
+      info.append(picker);
+    }
 
     const actions = document.createElement("div");
     actions.className = "plugin-actions-cell";

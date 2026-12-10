@@ -151,12 +151,12 @@ test("纯文本摘要：去标记、截断", () => {
   assert.ok(preview.endsWith("…"));
 });
 
-test("清单：声明了三项数据权限，窗口够大", async () => {
+test("清单：声明了四项数据权限，窗口够大", async () => {
   const manifest = JSON.parse(await read("plugins/mindmap/plugin.json"));
   assert.equal(manifest.id, "mindmap");
   assert.deepEqual(
     [...manifest.permissions].sort(),
-    ["annotations:read", "mindmap:write", "outline:read"],
+    ["anki:write", "annotations:read", "mindmap:write", "outline:read"],
   );
   assert.ok(manifest.window.width >= 1000, "画布需要至少 1000px 宽");
   assert.ok(manifest.window.height >= 700);
@@ -331,5 +331,71 @@ test("摊平：空批注不炸，根节点仍然是合法节点", () => {
   assert.equal(result.nodes.length, 1);
   assert.equal(result.total, 0);
   assert.ok(result.nodes[0].text.includes("本书"));
+});
+
+/* ------------------------------------------------------------ 卡片导图 */
+
+test("卡片：撤销快照必须带上 kind / back / tags", async () => {
+  const source = await read("plugins/mindmap/canvas.js");
+  const frame = source.slice(source.indexOf("function captureFrame()"),
+    source.indexOf("const history = createHistory"));
+  for (const field of ["kind", "back", "tags"]) {
+    assert.ok(frame.includes(`${field}:`), `撤销快照漏了 ${field}`);
+  }
+  assert.ok(source.includes("lt-cardmap-add"), "选区一键成卡消息要有接收端");
+  assert.ok(source.includes("lt-cardmap-ready"), "iframe 加载完成要通知宿主补发卡片");
+  assert.ok(source.includes("pendingCards"), "书籍上下文未就绪时卡片不能被丢掉");
+});
+
+test("卡片：背面/标签保存走静默刷新，不重建详情输入框", async () => {
+  const source = await read("plugins/mindmap/canvas.js");
+  assert.ok(source.includes("function applyGraphQuiet"), "需要只重绘画布的写入路径");
+  assert.ok(/backInput[\s\S]{0,400}saveCardField/.test(source));
+  assert.ok(/tagInput[\s\S]{0,400}saveCardField/.test(source));
+  assert.ok(source.includes("cardFaceText"), "出处要有独立来源条，正文不重复");
+});
+
+test("卡片：Anki 批量导出走宿主代理、按节点幂等复用", async () => {
+  const source = await read("plugins/mindmap/canvas.js");
+  assert.ok(source.includes("/api/anki/cards?revision_id="), "先列已有卡片");
+  assert.ok(source.includes("cardmap:${node.id}"), "extra 里要有节点幂等标记");
+  assert.ok(source.includes('"/api/anki/export"'));
+  assert.ok(source.includes("{{c1::"), "导出的是合法填空卡");
+  assert.ok(!/fetch\(/.test(source), "导出也必须经宿主代理");
+});
+
+test("卡片：拖放排序区分前/后/子级三种落点", async () => {
+  const source = await read("plugins/mindmap/canvas.js");
+  for (const kind of ["before", "after", "child"]) {
+    assert.ok(source.includes(`is-drop-${kind}`) || source.includes(`"${kind}"`));
+  }
+  assert.ok(source.includes('after_id = drop.kind === "after"'), "兄弟排序用 after_id");
+  assert.ok(source.includes('at > 0 ? siblings[at - 1].id : ""'), "首个兄弟之前用空 after_id");
+});
+
+test("面板宿主：非模态 show()、面板模式不关闭、回源不关面板", async () => {
+  const host = await read("src/reader_service/static/plugin-host.js");
+  assert.ok(host.includes("function openPanel("));
+  assert.ok(host.includes("function sendToPlugin("));
+  assert.ok(/state\.panelMode\)[\s\S]{0,120}element\.show\(\)/.test(host),
+    "面板必须走非模态 show()，不能 showModal()");
+  assert.ok(/if \(!state\.panelMode\) close\(\)/.test(host),
+    "面板模式下点出处跳回原文不能把导图关掉");
+  assert.ok(host.includes('element.classList.remove("panel-mode")'),
+    "关闭时要回收 panel-mode，否则阅读区一直让位");
+});
+
+test("面板：停靠让位、悬浮几何、宽度调节都独立存本机偏好", async () => {
+  const panel = await read("src/reader_service/static/cardmap-panel.js");
+  const layout = await read("src/reader_service/static/cardmap-layout.js");
+  const css = await read("src/reader_service/static/styles.css");
+  assert.ok(layout.includes('"cardmap-panel-layout"'));
+  assert.ok(layout.includes("dockWidth"));
+  assert.ok(layout.includes("dockRatio"), "停靠比例是 20~80% 的唯一真值");
+  assert.ok(panel.includes("cardmap-dock-open"), "停靠时要给 #reader 打让位标记");
+  assert.ok(panel.includes("MutationObserver"), "任意入口关闭都要回收让位");
+  assert.ok(css.includes("body.cardmap-dock-open #reader.reader"));
+  assert.ok(css.includes("--cardmap-width: calc(var(--cardmap-ratio) * 100vw)"),
+    "面板宽度与阅读区让位必须共用同一表达式");
 });
 

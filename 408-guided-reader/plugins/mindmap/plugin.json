@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "mindmap",
-  "name": "思维导图",
+  "name": "卡片导图",
   "version": "1.0.0",
   "description": "把 PDF 批注整理成思维导图：每个分支支持行内 Markdown，用 @ 关联本书其他批注，点引用可直接跳回原文那一页。",
   "author": "local",
@@ -9,6 +9,6 @@
   "icon": "icon.svg",
   "category": "知识整理",
   "surface": ["window"],
-  "window": { "width": 1240, "height": 860, "title": "思维导图", "resizable": true },
-  "permissions": ["annotations:read", "outline:read", "mindmap:write"]
+  "window": { "width": 1240, "height": 860, "title": "卡片导图", "resizable": true },
+  "permissions": ["annotations:read", "outline:read", "mindmap:write", "anki:write"]
 }

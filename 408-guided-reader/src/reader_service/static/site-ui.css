@@ -1,0 +1,1390 @@
+/* ===========================================================================
+   site-ui.css —— 全站界面统一层（由 _build/site_ui_theme.py 生成，不要手改）
+   ---------------------------------------------------------------------------
+   亮色：DailyRead 主页设计语言（https://dailyread.sonnusww.top/css/style.css）
+   暗色：Obsidian 默认夜间模式配色
+   重新生成：python _build/site_ui_theme.py
+   在所有原有样式表之后引入；PDF 纸面不反色。
+   =========================================================================== */
+
+:root {
+  --ui-primary: #1976d2;
+  --ui-primary-dark: #1565c0;
+  --ui-primary-light: #42a5f5;
+  --ui-text: #1a1a2e;
+  --ui-text-secondary: #666666;
+  --ui-text-muted: #999999;
+  --ui-bg: #ffffff;
+  --ui-bg-alt: #f8f9fa;
+  --ui-surface: #ffffff;
+  --ui-border: #e0e0e0;
+  --ui-border-light: #f0f0f0;
+  --ui-on-accent: #ffffff;
+  --ui-success: #4caf50;
+  --ui-error: #f44336;
+  --ui-warning: #ffc107;
+  --ui-radius: 12px;
+  --ui-radius-sm: 8px;
+  --ui-radius-lg: 16px;
+  --ui-shadow-sm: 0 1px 3px rgb(0 0 0 / 8%);
+  --ui-shadow: 0 2px 8px rgb(0 0 0 / 10%);
+  --ui-shadow-lg: 0 4px 24px rgb(0 0 0 / 12%);
+  --ui-transition: .2s ease;
+}
+
+/* 1. 亮色 --t-* 令牌 → 站点蓝灰白色阶；批注语义色保留本色 */
+:root {
+  --t-16211a: #17192d;
+  --t-16a34a: #2e7d32;
+  --t-17211e: #17192d;
+  --t-1c261c: #18192d;
+  --t-1d2421: #18192d;
+  --t-202820: #191a2e;
+  --t-232a27: #1a1a2e;
+  --t-242a27: #1a1a2e;
+  --t-24352c: #1d1e31;
+  --t-243b2e: #2e7d32;
+  --t-244c36: #2e7d32;
+  --t-252b28: #1a1a2e;
+  --t-25312d: #1c1c30;
+  --t-254936: #2e7d32;
+  --t-26332b: #1d1e31;
+  --t-263529: #1e1f32;
+  --t-272c29: #1b1b2f;
+  --t-28312d: #1d1e31;
+  --t-292720: #191a2e;
+  --t-294a39: #2e7d32;
+  --t-2b2923: #1a1a2e;
+  --t-2b2a24: #1a1a2e;
+  --t-2b68a9: #2b68a9;
+  --t-2c2924: #1a1a2e;
+  --t-2d291f: #191a2e;
+  --t-2d4436: #2e7d32;
+  --t-2d493a: #2e7d32;
+  --t-2e8248: #2e8248;
+  --t-2f2b23: #1a1a2e;
+  --t-2f5f42: #2e7d32;
+  --t-302e29: #1d1e31;
+  --t-303436: #232437;
+  --t-304d35: #2e7d32;
+  --t-304d3e: #304d3e;
+  --t-315c46: #2e7d32;
+  --t-332b1d: #0d47a1;
+  --t-332f29: #1e1f32;
+  --t-33302a: #1f2033;
+  --t-344039: #282b3c;
+  --t-34483c: #2c2f40;
+  --t-344a2b: #2e7d32;
+  --t-345a43: #2e7d32;
+  --t-34704f: #2e7d32;
+  --t-354d41: #2e7d32;
+  --t-35724b: #2e7d32;
+  --t-37322a: #202234;
+  --t-382f22: #382f22;
+  --t-39413a: #2b2e3f;
+  --t-39443b: #2c2f40;
+  --t-3b5848: #2e7d32;
+  --t-3c443a: #2c3040;
+  --t-3c5546: #2e7d32;
+  --t-3e3528: #3e3528;
+  --t-3f3a32: #27293b;
+  --t-3f5749: #373c4a;
+  --t-3f7a52: #2e7d32;
+  --t-3f83c4: #3f83c4;
+  --t-40392d: #252739;
+  --t-403a30: #27293b;
+  --t-415b4b: #393e4d;
+  --t-417ed3: #417ed3;
+  --t-423d34: #292c3d;
+  --t-426b56: #2e7d32;
+  --t-426f55: #2e7d32;
+  --t-426f5540: #426f5540;
+  --t-454037: #2c2f40;
+  --t-476d54: #2e7d32;
+  --t-493e2a: #493e2a;
+  --t-4a443a: #2f3343;
+  --t-4a5a4e: #3c4250;
+  --t-4b3a6e: #4b3a6e;
+  --t-4b4337: #2e3242;
+  --t-4b7a60: #2e7d32;
+  --t-4c473d: #313545;
+  --t-4c9a70: #4caf50;
+  --t-4d6046: #3d4351;
+  --t-4d9f63: #4d9f63;
+  --t-4f3b1e: #0d47a1;
+  --t-4f432f: #4f432f;
+  --t-4f5b53: #404552;
+  --t-4f6051: #424753;
+  --t-4f684f: #464b55;
+  --t-4f7fb6: #4f7fb6;
+  --t-50483c: #323746;
+  --t-504b40: #343948;
+  --t-513b70: #0d47a1;
+  --t-514a3c: #333747;
+  --t-526052: #444954;
+  --t-526158: #444954;
+  --t-52665a: #474b56;
+  --t-52675a: #474c56;
+  --t-52735c: #4d5159;
+  --t-529ce6: #529ce6;
+  --t-53604c: #414652;
+  --t-536559: #474b56;
+  --t-536d58: #4b4f58;
+  --t-554b3d: #353a49;
+  --t-554c60: #414652;
+  --t-55745f: #4f535a;
+  --t-566159: #464b55;
+  --t-56735e: #4f535a;
+  --t-5793ce: #5793ce;
+  --t-58634e: #434854;
+  --t-58665c: #4a4e57;
+  --t-587560: #52545b;
+  --t-595c55: #434854;
+  --t-59635c: #494d57;
+  --t-59665d: #4a4e57;
+  --t-5a478a: #5a478a;
+  --t-5a6b8b: #5a6b8b;
+  --t-5b411c: #0d47a1;
+  --t-5b625d: #494d57;
+  --t-5b9ddd: #5b9ddd;
+  --t-5bbe77: #5bbe77;
+  --t-5c533f: #5c533f;
+  --t-5d574c: #3f4552;
+  --t-5d5a53: #434853;
+  --t-5d6b60: #4f525a;
+  --t-5e4823: #0d47a1;
+  --t-5e4827: #0d47a1;
+  --t-5e5a51: #424753;
+  --t-5f4b28: #0d47a1;
+  --t-5f5847: #3d4351;
+  --t-5f5b53: #444954;
+  --t-5f6c63: #50545b;
+  --t-607a65: #585a5f;
+  --t-607c66: #595b5f;
+  --t-60816b: #5c5d61;
+  --t-62563f: #62563f;
+  --t-62576e: #4d5159;
+  --t-625b4e: #434853;
+  --t-637060: #53565c;
+  --t-637e50: #2e7d32;
+  --t-64ad75: #64ad75;
+  --t-65488d: #65488d;
+  --t-65705c: #51545b;
+  --t-657168: #56585e;
+  --t-65756a: #585a5f;
+  --t-667085: #616263;
+  --t-667168: #57595e;
+  --t-667269: #57595e;
+  --t-66756c: #595b5f;
+  --t-667c69: #5c5e61;
+  --t-668473: #606163;
+  --t-675638: #0d47a1;
+  --t-67715e: #53555c;
+  --t-67bd7b: #67bd7b;
+  --t-68736b: #595b5f;
+  --t-688875: #646465;
+  --t-695b44: #695b44;
+  --t-696155: #4a4e57;
+  --t-69756d: #5a5c60;
+  --t-69776b: #5b5d60;
+  --t-697b55: #2e7d32;
+  --t-69967a: #4caf50;
+  --t-6a4f91: #1976d2;
+  --t-6a6354: #4a4e57;
+  --t-6a746c: #5a5c60;
+  --t-6a756c: #5b5c60;
+  --t-6a756e: #5b5c60;
+  --t-6b4a1c: #0d47a1;
+  --t-6b4e20: #0d47a1;
+  --t-6b5b3f: #6b5b3f;
+  --t-6b6250: #484d56;
+  --t-6b796c: #5d5f61;
+  --t-6b796d: #5d5f61;
+  --t-6c604c: #6c604c;
+  --t-6c7d68: #5e5f62;
+  --t-6c8c71: #686868;
+  --t-6f5aa0: #6f5aa0;
+  --t-6f6a60: #53555c;
+  --t-6f7872: #5f6062;
+  --t-6f7a69: #5d5e61;
+  --t-6f8c78: #696a6a;
+  --t-70644a: #70644a;
+  --t-70687b: #5d5e61;
+  --t-71695d: #52555c;
+  --t-716b60: #54565c;
+  --t-716d64: #56585d;
+  --t-717969: #5c5e61;
+  --t-72562c: #0d47a1;
+  --t-733b36: #733b36;
+  --t-73766e: #5d5f61;
+  --t-737b78: #636364;
+  --t-737d74: #646465;
+  --t-7452a8: #7452a8;
+  --t-746683: #606163;
+  --t-746b5d: #54565c;
+  --t-74786f: #5f6062;
+  --t-747d76: #646465;
+  --t-74836e73: #74836e73;
+  --t-756344: #756344;
+  --t-756448: #756448;
+  --t-75684f: #75684f;
+  --t-75694f: #75694f;
+  --t-756d60: #56585d;
+  --t-765727: #0d47a1;
+  --t-7659a6: #7659a6;
+  --t-766d5d: #55575d;
+  --t-777064: #595b5f;
+  --t-777166: #5a5c60;
+  --t-777b75: #646465;
+  --t-788079: #686868;
+  --t-788174: #666666;
+  --t-795c2f: #0d47a1;
+  --t-796c57: #53565c;
+  --t-79917d: #717275;
+  --t-7a322e: #7a322e;
+  --t-7a5c12: #0d47a1;
+  --t-7a6a4d: #7a6a4d;
+  --t-7a756b: #5e5f62;
+  --t-7a827b: #6a6a6b;
+  --t-7a837c: #6a6b6c;
+  --t-7a877c: #6c6d6f;
+  --t-7b7365: #5b5d60;
+  --t-7b857c: #6c6d6e;
+  --t-7b877f: #6d6e6f;
+  --t-7c2f28: #7c2f28;
+  --t-7d766a: #5f6062;
+  --t-7e4eae: #7e4eae;
+  --t-7f9273: #6e7072;
+  --t-805535: #0d47a1;
+  --t-807c74: #666666;
+  --t-813b34: #813b34;
+  --t-81745f: #5b5d60;
+  --t-81786a: #616263;
+  --t-817c72: #656566;
+  --t-81937726: #81937726;
+  --t-819c86: #7a7e83;
+  --t-82796a: #616264;
+  --t-827b6e: #646465;
+  --t-827c70: #656565;
+  --t-829887: #797c81;
+  --t-83778e: #6e7072;
+  --t-843e37: #843e37;
+  --t-8462b8: #8462b8;
+  --t-85744d: #85744d;
+  --t-857e70: #666666;
+  --t-87928b: #787b80;
+  --t-887d6b: #656566;
+  --t-888074: #6a6a6b;
+  --t-888b85: #747679;
+  --t-897b65: #636364;
+  --t-898277: #6c6d6e;
+  --t-8a4b3d: #8a4b3d;
+  --t-8a754c: #1976d2;
+  --t-8a7757: #8a7757;
+  --t-8a8275: #6b6c6d;
+  --t-8a8478: #6d6e6f;
+  --t-8a918a: #797c81;
+  --t-8a918b: #797c81;
+  --t-8a97834d: #8a97834d;
+  --t-8b3f39: #8b3f39;
+  --t-8b4b43: #8b4b43;
+  --t-8b6731: #0d47a1;
+  --t-8b6c38: #0d47a1;
+  --t-8b8293: #76797d;
+  --t-8b8477: #6d6e6f;
+  --t-8b8478: #6d6e70;
+  --t-8b857b: #6f7072;
+  --t-8ba995: #868b93;
+  --t-8c8270: #6a6a6b;
+  --t-8c9a7c: #777a7e;
+  --t-8d887d: #717275;
+  --t-909397: #7f848a;
+  --t-94836a: #6b6b6d;
+  --t-94a694: #898f97;
+  --t-95453c: #95453c;
+  --t-965b36: #1976d2;
+  --t-965b56: #965b56;
+  --t-96998f: #80848b;
+  --t-97625c: #97625c;
+  --t-977b43: #1976d2;
+  --t-979084: #797c81;
+  --t-99ab9b: #91979f;
+  --t-9a3f37: #9a3f37;
+  --t-9a5a4a: #9a5a4a;
+  --t-9a8f7e: #787b7f;
+  --t-9aaa9c: #91979f;
+  --t-9aad9e: #9399a2;
+  --t-9b978d: #80848b;
+  --t-9c9587: #7d8187;
+  --t-9c968a: #7f8389;
+  --t-9d9a90: #82878e;
+  --t-9db29f: #9aa0a9;
+  --t-a07ad6: #a07ad6;
+  --t-a09785: #7e8288;
+  --t-a2b3a2: #a0a5ad;
+  --t-a33c2e: #a33c2e;
+  --t-a47542: #1976d2;
+  --t-a7b6aa: #a6acb4;
+  --t-a7b7a5: #a6abb3;
+  --t-a89673: #a89673;
+  --t-aa7e13: #aa7e13;
+  --t-aaa69c: #9398a1;
+  --t-aaa99f: #959ba4;
+  --t-ac77e0: #ac77e0;
+  --t-adc2ad: #b6bbc3;
+  --t-b03a33: #b03a33;
+  --t-b3313b: #b3313b;
+  --t-b3ada1: #9fa4ad;
+  --t-b4a17c: #1976d2;
+  --t-b4bca8: #adb2ba;
+  --t-b589e2: #b589e2;
+  --t-b6c8b8: #c3c8cf;
+  --t-b7b0a1: #a2a8b0;
+  --t-b89a68: #1976d2;
+  --t-b8b1a1: #a3a9b1;
+  --t-b8c2ae: #b7bcc4;
+  --t-b91c1c: #b91c1c;
+  --t-b98b3d: #1976d2;
+  --t-b99a5e: #1976d2;
+  --t-b9a47f: #1976d2;
+  --t-b9b3a6: #a8aeb6;
+  --t-b9c1ba: #c0c5cc;
+  --t-bbaacc: #bbaacc;
+  --t-bbb5aa: #adb3bb;
+  --t-bdb7ab: #b0b5bd;
+  --t-bdccbd: #cbcfd5;
+  --t-bfbfbf: #c3c8cf;
+  --t-c3a448: #1976d2;
+  --t-c4cec1: #cdd1d7;
+  --t-c4d0c4: #d0d3d8;
+  --t-c7cec3: #ced2d7;
+  --t-c9b893: #1976d2;
+  --t-c9c1b1: #c9c1b1;
+  --t-c9c2b5: #c3c8cf;
+  --t-c9c3b7: #c5cad1;
+  --t-c9cec3: #ced2d7;
+  --t-c9ddcf: #e8f5e9;
+  --t-cbbb9c: #1976d2;
+  --t-cbd2c3: #d0d3d8;
+  --t-cbd3c8: #d3d6da;
+  --t-cbd5cd: #d5d8db;
+  --t-cbded0: #dadbdd;
+  --t-cccc00: #cccc00;
+  --t-ccccc2: #cdd1d6;
+  --t-ccd8c9: #d6d8db;
+  --t-cdbb99: #1976d2;
+  --t-cdc5b4: #cdc5b4;
+  --t-cdc8bd: #cbcfd6;
+  --t-cec8ba: #cacfd5;
+  --t-cfcfc4: #cfd3d8;
+  --t-d0d0c6: #d1d4d8;
+  --t-d0d3d4: #d7d9dc;
+  --t-d2cec4: #d1d4d8;
+  --t-d2ddd3: #dcddde;
+  --t-d2e9fc: #d2e9fc;
+  --t-d3c4a6: #1976d2;
+  --t-d3cec1: #d0d3d8;
+  --t-d3e3d5: #e0e0e0;
+  --t-d4d6cd: #d7d9db;
+  --t-d4d8ce: #d8dadc;
+  --t-d5d7cd: #d7d9dc;
+  --t-d6b254: #d6b254;
+  --t-d6c49e: #1976d2;
+  --t-d6cfbf: #d6cfbf;
+  --t-d6d5ce: #d7d9dc;
+  --t-d6d9d2: #dbdcdd;
+  --t-d6e0d3: #dedfdf;
+  --t-d6e3d5: #e1e1e1;
+  --t-d7d4cd: #d7d9dc;
+  --t-d7d8cf: #d9dadc;
+  --t-d7ddd7: #dfdfdf;
+  --t-d7e0d8: #e0e0e0;
+  --t-d8a72a: #d8a72a;
+  --t-d8ad69: #1976d2;
+  --t-d8c8aa: #e3f2fd;
+  --t-d8cae7: #d8cae7;
+  --t-d8cdbb: #e3f2fd;
+  --t-d8cfb9: #e3f2fd;
+  --t-d8d0c0: #d8d0c0;
+  --t-d8d8ce: #d8dadc;
+  --t-d8d8cf: #d9dadc;
+  --t-d9b6b1: #d9b6b1;
+  --t-d9ccb0: #e3f2fd;
+  --t-d9d3c7: #d5d8db;
+  --t-daa958: #1976d2;
+  --t-dbd1bc: #e3f2fd;
+  --t-dbdad4: #dcddde;
+  --t-dbe1db: #e2e2e2;
+  --t-dbf5d5: #dbf5d5;
+  --t-dcb26f: #1976d2;
+  --t-dcc79b: #1976d2;
+  --t-dcdcd2: #dcddde;
+  --t-dce0d5: #dfdfe0;
+  --t-dce2d6: #e1e1e1;
+  --t-dce2dc: #e3e3e3;
+  --t-dce3dc: #e4e4e4;
+  --t-dceade: #e7e7e7;
+  --t-ddc9a4: #e3f2fd;
+  --t-ddd2c0: #e3f2fd;
+  --t-ddd4c5: #ddd4c5;
+  --t-dde6dc: #e5e5e5;
+  --t-ded4c1: #e3f2fd;
+  --t-ded6c7: #ded6c7;
+  --t-ded8c9: #ded8c9;
+  --t-ded9cc: #dadbdd;
+  --t-deddd7: #dfdfe0;
+  --t-deded4: #dededf;
+  --t-dedfd7: #e0e0e0;
+  --t-dfd1b7: #e3f2fd;
+  --t-dfdbd0: #dcddde;
+  --t-dfe6dd: #e6e6e6;
+  --t-dfe7de: #e6e6e6;
+  --t-dfe8dc: #e6e6e6;
+  --t-dfe9dc: #e6e6e6;
+  --t-e0b84d: #e0b84d;
+  --t-e0d3b8: #e3f2fd;
+  --t-e0d8ca: #e0d8ca;
+  --t-e0d9cd: #dbdcde;
+  --t-e0e7d5: #e2e2e2;
+  --t-e0e9d9: #e5e5e5;
+  --t-e0e9df: #e8e8e8;
+  --t-e1d9ca: #e3f2fd;
+  --t-e1eadb: #e6e6e6;
+  --t-e2635a: #e2635a;
+  --t-e2bc75: #1976d2;
+  --t-e2e5e1: #e7e7e7;
+  --t-e3c591: #1976d2;
+  --t-e3d8bf: #e3f2fd;
+  --t-e3e3d9: #e2e2e2;
+  --t-e3e8df: #e7e7e7;
+  --t-e3ece3: #ebebeb;
+  --t-e4bd69: #e4bd69;
+  --t-e4ddcf: #e3f2fd;
+  --t-e4dfd4: #e1e1e1;
+  --t-e4e0d5: #e1e1e1;
+  --t-e4ebe2: #eaeaea;
+  --t-e5be55: #e5be55;
+  --t-e5dfd0: #e3f2fd;
+  --t-e5e5dc: #e5e5e5;
+  --t-e5ebde: #e8e8e8;
+  --t-e5ece3: #ebebeb;
+  --t-e6c65d: #1976d2;
+  --t-e6c7c2: #e6c7c2;
+  --t-e6d3a8: #e3f2fd;
+  --t-e6deec: #e9e9e9;
+  --t-e6e1d5: #e2e2e2;
+  --t-e6e2d9: #e4e4e4;
+  --t-e6ebe3: #eaeaea;
+  --t-e6ece340: #e6ece340;
+  --t-e6f0e8: #eeeeee;
+  --t-e7cdc8: #e7cdc8;
+  --t-e7dcc4: #e3f2fd;
+  --t-e7ede2: #ebebeb;
+  --t-e7ede3: #ebebeb;
+  --t-e7ede5: #ececec;
+  --t-e88f8f: #e88f8f;
+  --t-e8c07e: #1976d2;
+  --t-e8c7c1: #e8c7c1;
+  --t-e8e4db: #e6e6e6;
+  --t-e8ecdf: #e9e9e9;
+  --t-e8ece5: #ececec;
+  --t-e8ede7: #ededed;
+  --t-e8eee4: #ececec;
+  --t-e9e6de: #e7e7e7;
+  --t-e9e9f0: #efefef;
+  --t-e9ece4: #ebebeb;
+  --t-e9eee7: #eeeeee;
+  --t-ead8b6: #e3f2fd;
+  --t-ead9b8: #e3f2fd;
+  --t-eae2d1: #e3f2fd;
+  --t-eaf0e7: #efefef;
+  --t-ebe5d9: #e6e6e6;
+  --t-ebeae3: #eaeaea;
+  --t-ecc1c6: #ecc1c6;
+  --t-ecddc1: #e3f2fd;
+  --t-ece2d0: #e3f2fd;
+  --t-ece6d8: #e3f2fd;
+  --t-ece7db: #e7e7e7;
+  --t-ece9e1: #eaeaea;
+  --t-edca7f: #edca7f;
+  --t-edece2: #ebebeb;
+  --t-edf0eb: #f0f0f0;
+  --t-edf1e9: #f0f0f0;
+  --t-edf2ed: #f2f2f2;
+  --t-eee0fb: #eee0fb;
+  --t-eee4d1: #e3f2fd;
+  --t-eee5f7: #f1f1f1;
+  --t-eee6d3: #e3f2fd;
+  --t-eee6d5: #e3f2fd;
+  --t-eee6f7: #f1f1f1;
+  --t-eee7da: #e3f2fd;
+  --t-eee9df: #eaeaea;
+  --t-eeede8: #eeeeee;
+  --t-eef0ed: #f1f1f1;
+  --t-eef1e7: #efefef;
+  --t-eef1e9: #f0f0f0;
+  --t-efe6d4: #e3f2fd;
+  --t-efe7d6: #e3f2fd;
+  --t-efe9dc: #e9e9e9;
+  --t-efeade: #eaeaea;
+  --t-efeadf: #eaeaea;
+  --t-f0ebdf: #ebebeb;
+  --t-f0ece3: #ededed;
+  --t-f0f1e9: #f0f0f0;
+  --t-f0f3ec: #f2f2f2;
+  --t-f0f6fd: #f0f6fd;
+  --t-f0faf0: #f0faf0;
+  --t-f1e5cc: #e3f2fd;
+  --t-f1ebf7: #f3f3f3;
+  --t-f1ece2: #ededed;
+  --t-f1eee7: #efefef;
+  --t-f1f2ea: #f1f1f1;
+  --t-f1f3eb: #f1f1f2;
+  --t-f1f3ef: #f3f3f3;
+  --t-f1f4ee: #f3f3f3;
+  --t-f2d65a: #1976d2;
+  --t-f2eadb: #e3f2fd;
+  --t-f2ecd9: #e3f2fd;
+  --t-f2ecdf: #ececec;
+  --t-f2eee2: #ededed;
+  --t-f3e7e3: #eeeeee;
+  --t-f3f0e8: #f0f0f0;
+  --t-f4cb49: #f4cb49;
+  --t-f4e4e1: #eeeeee;
+  --t-f4ead7: #e3f2fd;
+  --t-f4ecd9: #e3f2fd;
+  --t-f4eddf: #e3f2fd;
+  --t-f4efe3: #efefef;
+  --t-f4efe5: #efefef;
+  --t-f4f0e6: #f0f0f0;
+  --t-f4f0e7: #f0f0f0;
+  --t-f4f1e6: #f0f0f0;
+  --t-f5efe4: #efefef;
+  --t-f5f6f2: #f5f5f6;
+  --t-f5f7f1: #f5f5f6;
+  --t-f5faf5: #f7f8f9;
+  --t-f6e4e1: #f6e4e1;
+  --t-f6e7e4: #f0f0f0;
+  --t-f6e9e6: #f1f1f1;
+  --t-f6f2e9: #f2f2f2;
+  --t-f6f5ee: #f3f4f4;
+  --t-f6f7f2: #f5f6f6;
+  --t-f7e6bd: #e3f2fd;
+  --t-f7e7e4: #f0f0f0;
+  --t-f7ebc4: #f7ebc4;
+  --t-f7f3ea: #f2f3f3;
+  --t-f7f4ec: #f3f3f4;
+  --t-f8f4ec: #f3f4f4;
+  --t-f8f4fd: #f8f4fd;
+  --t-f8f6f0: #f5f5f6;
+  --t-f8f8f5: #f7f7f8;
+  --t-faf8f1: #f6f7f7;
+  --t-faf8f2: #f6f7f8;
+  --t-faf9f3: #f7f7f8;
+  --t-fafbf6: #f8f9fa;
+  --t-fbf0d7: #e3f2fd;
+  --t-fbf7ee: #f5f6f6;
+  --t-fbf8f1: #f6f7f8;
+  --t-fbf8ff: #fbfcfc;
+  --t-fbfcf7: #f9fafb;
+  --t-fcd8d4: #fcd8d4;
+  --t-fdf3f2: #fdf3f2;
+  --t-fdfcf8: #fafbfb;
+  --t-fdfcf9: #fbfbfc;
+  --t-ff0000: #ff0000;
+  --t-fff0f1: #f7f8f9;
+  --t-fff3ee: #f7f7f8;
+  --t-fff7e7: #e3f2fd;
+  --t-fff7f3: #f8f9fa;
+  --t-fff9e2: #fff9e2;
+  --t-fffaf0: #f7f8f9;
+  --t-fffcf3: #f8f9fa;
+  --t-fffdf7: #fbfbfc;
+  --t-fffef9: #fcfcfd;
+  --t-ffff00: #ffff00;
+  --t-ffffff: #ffffff;
+}
+
+/* 2. 暗色 --t-* 令牌 → Obsidian 默认夜间灰阶 + 紫色强调；批注语义色保留本色 */
+html[data-theme="dark"] {
+  --ui-primary: #7f6df2;
+  --ui-primary-dark: #6a58d8;
+  --ui-primary-light: #a88bfa;
+  --ui-text: #dcddde;
+  --ui-text-secondary: #b3b3b3;
+  --ui-text-muted: #999999;
+  --ui-bg: #1e1e1e;
+  --ui-bg-alt: #161616;
+  --ui-surface: #202020;
+  --ui-border: #333333;
+  --ui-border-light: #2a2a2a;
+  --ui-on-accent: #ffffff;
+  --ui-success: #6bbf7b;
+  --ui-error: #e06c75;
+  --ui-warning: #d9b45c;
+  --ui-shadow-sm: 0 1px 3px rgb(0 0 0 / 40%);
+  --ui-shadow: 0 2px 8px rgb(0 0 0 / 48%);
+  --ui-shadow-lg: 0 8px 28px rgb(0 0 0 / 55%);
+}
+html[data-theme="dark"] {
+  --t-16211a: #c0c0c1;
+  --t-16a34a: #76c791;
+  --t-17211e: #c0c0c0;
+  --t-1c261c: #bdbdbd;
+  --t-1d2421: #bdbdbd;
+  --t-202820: #bbbbbb;
+  --t-232a27: #b9b9b9;
+  --t-242a27: #b9b9b9;
+  --t-24352c: #b6b6b6;
+  --t-243b2e: #a9c7b3;
+  --t-244c36: #a2cdb0;
+  --t-252b28: #b8b8b8;
+  --t-25312d: #b7b7b7;
+  --t-254936: #a4cbb1;
+  --t-26332b: #b6b6b6;
+  --t-263529: #b5b5b5;
+  --t-272c29: #b7b7b7;
+  --t-28312d: #b6b6b6;
+  --t-292720: #bbbbbb;
+  --t-294a39: #a6c9b2;
+  --t-2b2923: #b9b9b9;
+  --t-2b2a24: #b9b9b9;
+  --t-2b68a9: #5c91c9;
+  --t-2c2924: #b8b8b8;
+  --t-2d291f: #bababa;
+  --t-2d4436: #afafaf;
+  --t-2d493a: #a9c6b3;
+  --t-2e8248: #7dc894;
+  --t-2f2b23: #b8b8b8;
+  --t-2f5f42: #9bc8aa;
+  --t-302e29: #b6b6b6;
+  --t-303436: #b2b2b2;
+  --t-304d35: #a9c6b3;
+  --t-304d3e: #abc7b8;
+  --t-315c46: #9ec6ab;
+  --t-332b1d: #d4cbba;
+  --t-332f29: #b5b5b5;
+  --t-33302a: #b4b4b4;
+  --t-344039: #aeaeae;
+  --t-34483c: #acacac;
+  --t-344a2b: #a8c8b2;
+  --t-345a43: #a0c3ac;
+  --t-34704f: #8cc39e;
+  --t-354d41: #a9a9a9;
+  --t-35724b: #8bc29d;
+  --t-37322a: #b3b3b3;
+  --t-382f22: #d3c8bb;
+  --t-39413a: #acacac;
+  --t-39443b: #ababab;
+  --t-3b5848: #a4a4a4;
+  --t-3c443a: #aaaaaa;
+  --t-3c5546: #a5a5a5;
+  --t-3e3528: #cec5b8;
+  --t-3f3a32: #afafaf;
+  --t-3f5749: #a4a4a4;
+  --t-3f7a52: #84b996;
+  --t-3f83c4: #457fb6;
+  --t-40392d: #b0b0b0;
+  --t-403a30: #afafaf;
+  --t-415b4b: #a2a2a2;
+  --t-417ed3: #386cb5;
+  --t-423d34: #adadad;
+  --t-426b56: #91b69d;
+  --t-426f55: #8eb69b;
+  --t-426f5540: #8eb69f40;
+  --t-454037: #ababab;
+  --t-476d54: #90b19b;
+  --t-493e2a: #ccc1ae;
+  --t-4a443a: #a9a9a9;
+  --t-4a5a4e: #9f9f9f;
+  --t-4b3a6e: #9e8ebd;
+  --t-4b4337: #a9a9a9;
+  --t-4b7a60: #84ae92;
+  --t-4c473d: #a7a7a7;
+  --t-4c9a70: #69ac7f;
+  --t-4d6046: #9f9f9f;
+  --t-4d9f63: #65ab78;
+  --t-4f3b1e: #a88bfa;
+  --t-4f432f: #c8bca9;
+  --t-4f5b53: #9d9d9d;
+  --t-4f6051: #9c9c9c;
+  --t-4f684f: #9a9a9a;
+  --t-4f7fb6: #517aa9;
+  --t-50483c: #a6a6a6;
+  --t-504b40: #a5a5a5;
+  --t-513b70: #7f6df2;
+  --t-514a3c: #a6a6a6;
+  --t-526052: #9b9b9b;
+  --t-526158: #9b9b9b;
+  --t-52665a: #9a9a9a;
+  --t-52675a: #999999;
+  --t-52735c: #939393;
+  --t-529ce6: #2566a7;
+  --t-53604c: #9d9d9d;
+  --t-536559: #9a9a9a;
+  --t-536d58: #969696;
+  --t-554b3d: #a5a5a5;
+  --t-554c60: #9d9d9d;
+  --t-55745f: #919191;
+  --t-566159: #9a9a9a;
+  --t-56735e: #919191;
+  --t-5793ce: #3b6fa2;
+  --t-58634e: #9b9b9b;
+  --t-58665c: #979797;
+  --t-587560: #8f8f8f;
+  --t-595c55: #9c9c9c;
+  --t-59635c: #989898;
+  --t-59665d: #969696;
+  --t-5a478a: #8777b1;
+  --t-5a6b8b: #7684a0;
+  --t-5b411c: #a88bfa;
+  --t-5b625d: #979797;
+  --t-5b9ddd: #2d67a0;
+  --t-5bbe77: #499f62;
+  --t-5c533f: #a2a2a2;
+  --t-5d574c: #9e9e9e;
+  --t-5d5a53: #9c9c9c;
+  --t-5d6b60: #929292;
+  --t-5e4823: #7f6df2;
+  --t-5e4827: #7f6df2;
+  --t-5e5a51: #9c9c9c;
+  --t-5f4b28: #7f6df2;
+  --t-5f5847: #9f9f9f;
+  --t-5f5b53: #9b9b9b;
+  --t-5f6c63: #909090;
+  --t-607a65: #888888;
+  --t-607c66: #878787;
+  --t-60816b: #848484;
+  --t-62563f: #b9ae99;
+  --t-62576e: #939393;
+  --t-625b4e: #9c9c9c;
+  --t-637060: #8d8d8d;
+  --t-637e50: #81a98e;
+  --t-64ad75: #589767;
+  --t-65488d: #8d74b0;
+  --t-65705c: #8f8f8f;
+  --t-657168: #8a8a8a;
+  --t-65756a: #888888;
+  --t-667085: #808080;
+  --t-667168: #8a8a8a;
+  --t-667269: #898989;
+  --t-66756c: #888888;
+  --t-667c69: #848484;
+  --t-668473: #808080;
+  --t-675638: #bfb094;
+  --t-67715e: #8e8e8e;
+  --t-67bd7b: #4a955b;
+  --t-68736b: #888888;
+  --t-688875: #7d7d7d;
+  --t-695b44: #b4a893;
+  --t-696155: #979797;
+  --t-69756d: #868686;
+  --t-69776b: #858585;
+  --t-697b55: #8e8e8e;
+  --t-69967a: #757575;
+  --t-6a4f91: #7f6df2;
+  --t-6a6354: #979797;
+  --t-6a746c: #868686;
+  --t-6a756c: #858585;
+  --t-6a756e: #858585;
+  --t-6b4a1c: #7f6df2;
+  --t-6b4e20: #7f6df2;
+  --t-6b5b3f: #b9aa91;
+  --t-6b6250: #989898;
+  --t-6b796c: #838383;
+  --t-6b796d: #838383;
+  --t-6c604c: #9a9a9a;
+  --t-6c7d68: #838383;
+  --t-6c8c71: #797979;
+  --t-6f5aa0: #7664a0;
+  --t-6f6a60: #8e8e8e;
+  --t-6f7872: #818181;
+  --t-6f7a69: #838383;
+  --t-6f8c78: #777777;
+  --t-70644a: #afa48d;
+  --t-70687b: #848484;
+  --t-71695d: #8e8e8e;
+  --t-716b60: #8d8d8d;
+  --t-716d64: #8b8b8b;
+  --t-717969: #848484;
+  --t-72562c: #7f6df2;
+  --t-733b36: #c18e8a;
+  --t-73766e: #838383;
+  --t-737b78: #7e7e7e;
+  --t-737d74: #7d7d7d;
+  --t-7452a8: #7a5da6;
+  --t-746683: #818181;
+  --t-746b5d: #8d8d8d;
+  --t-74786f: #818181;
+  --t-747d76: #7d7d7d;
+  --t-74836e73: #828f7d73;
+  --t-756344: #b4a489;
+  --t-756448: #b0a189;
+  --t-75684f: #949494;
+  --t-75694f: #949494;
+  --t-756d60: #8b8b8b;
+  --t-765727: #7f6df2;
+  --t-7659a6: #775fa0;
+  --t-766d5d: #8c8c8c;
+  --t-777064: #888888;
+  --t-777166: #878787;
+  --t-777b75: #7d7d7d;
+  --t-788079: #797979;
+  --t-788174: #7a7a7a;
+  --t-795c2f: #7f6df2;
+  --t-796c57: #8d8d8d;
+  --t-79917d: #6f6f6f;
+  --t-7a322e: #c88783;
+  --t-7a5c12: #7f6df2;
+  --t-7a6a4d: #ac9e84;
+  --t-7a756b: #828282;
+  --t-7a827b: #767676;
+  --t-7a837c: #767676;
+  --t-7a877c: #747474;
+  --t-7b7365: #858585;
+  --t-7b857c: #747474;
+  --t-7b877f: #737373;
+  --t-7c2f28: #ce8881;
+  --t-7d766a: #818181;
+  --t-7e4eae: #8158aa;
+  --t-7f9273: #727272;
+  --t-805535: #7f6df2;
+  --t-807c74: #7a7a7a;
+  --t-813b34: #c2847e;
+  --t-81745f: #858585;
+  --t-81786a: #7f7f7f;
+  --t-817c72: #7b7b7b;
+  --t-81937726: #77876f26;
+  --t-819c86: #666666;
+  --t-82796a: #7f7f7f;
+  --t-827b6e: #7d7d7d;
+  --t-827c70: #7c7c7c;
+  --t-829887: #676767;
+  --t-83778e: #727272;
+  --t-843e37: #c0817b;
+  --t-8462b8: #6c4f99;
+  --t-85744d: #ac9d7b;
+  --t-857e70: #7a7a7a;
+  --t-87928b: #676767;
+  --t-887d6b: #7b7b7b;
+  --t-888074: #767676;
+  --t-888b85: #6c6c6c;
+  --t-897b65: #7e7e7e;
+  --t-898277: #747474;
+  --t-8a4b3d: #ba8376;
+  --t-8a754c: #ac9a77;
+  --t-8a7757: #a39277;
+  --t-8a8275: #757575;
+  --t-8a8478: #747474;
+  --t-8a918a: #666666;
+  --t-8a918b: #666666;
+  --t-8a97834d: #717c6b4d;
+  --t-8b3f39: #be7b75;
+  --t-8b4b43: #b57d76;
+  --t-8b6731: #7f6df2;
+  --t-8b6c38: #7f6df2;
+  --t-8b8293: #6a6a6a;
+  --t-8b8477: #747474;
+  --t-8b8478: #737373;
+  --t-8b857b: #717171;
+  --t-8ba995: #585858;
+  --t-8c8270: #777777;
+  --t-8c9a7c: #696969;
+  --t-8d887d: #6f6f6f;
+  --t-909397: #606060;
+  --t-94836a: #767676;
+  --t-94a694: #545454;
+  --t-95453c: #bb756d;
+  --t-965b36: #7f6df2;
+  --t-965b56: #a3716c;
+  --t-96998f: #5f5f5f;
+  --t-97625c: #9e716c;
+  --t-977b43: #7f6df2;
+  --t-979084: #666666;
+  --t-99ab9b: #4e4e4e;
+  --t-9a3f37: #bf7069;
+  --t-9a5a4a: #ae7769;
+  --t-9a8f7e: #686868;
+  --t-9aaa9c: #4e4e4e;
+  --t-9aad9e: #4c4c4c;
+  --t-9b978d: #5f5f5f;
+  --t-9c9587: #626262;
+  --t-9c968a: #606060;
+  --t-9d9a90: #5c5c5c;
+  --t-9db29f: #484848;
+  --t-a07ad6: #553385;
+  --t-a09785: #606060;
+  --t-a2b3a2: #444444;
+  --t-a33c2e: #c76d61;
+  --t-a47542: #7f6df2;
+  --t-a7b6aa: #404040;
+  --t-a7b7a5: #404040;
+  --t-a89673: #8a7b5c;
+  --t-aa7e13: #dfb85a;
+  --t-aaa69c: #4d4d4d;
+  --t-aaa99f: #4c4c4c;
+  --t-ac77e0: #592988;
+  --t-adc2ad: #353535;
+  --t-b03a33: #c25c56;
+  --t-b3313b: #c3535c;
+  --t-b3ada1: #454545;
+  --t-b4a17c: #827251;
+  --t-b4bca8: #3c3c3c;
+  --t-b589e2: #502779;
+  --t-b6c8b8: #313131;
+  --t-b7b0a1: #424242;
+  --t-b89a68: #7f6df2;
+  --t-b8b1a1: #424242;
+  --t-b8c2ae: #343434;
+  --t-b91c1c: #d64e4e;
+  --t-b98b3d: #7f6df2;
+  --t-b99a5e: #7f6df2;
+  --t-b9a47f: #806d4d;
+  --t-b9b3a6: #3f3f3f;
+  --t-b9c1ba: #323232;
+  --t-bbaacc: #4b3b5b;
+  --t-bbb5aa: #3b3b3b;
+  --t-bdb7ab: #3a3a3a;
+  --t-bdccbd: #2f2f2f;
+  --t-bfbfbf: #313131;
+  --t-c3a448: #7f6df2;
+  --t-c4cec1: #2e2e2e;
+  --t-c4d0c4: #2d2d2d;
+  --t-c7cec3: #2d2d2d;
+  --t-c9b893: #6a58d8;
+  --t-c9c1b1: #323232;
+  --t-c9c2b5: #313131;
+  --t-c9c3b7: #303030;
+  --t-c9cec3: #2d2d2d;
+  --t-c9ddcf: #3a5543;
+  --t-cbbb9c: #67593c;
+  --t-cbd2c3: #2c2c2c;
+  --t-cbd3c8: #2b2b2b;
+  --t-cbd5cd: #2a2a2a;
+  --t-cbded0: #3a5543;
+  --t-cccc00: #eded3e;
+  --t-ccccc2: #2e2e2e;
+  --t-ccd8c9: #2a2a2a;
+  --t-cdbb99: #6a58d8;
+  --t-cdc5b4: #524b3a;
+  --t-cdc8bd: #2f2f2f;
+  --t-cec8ba: #2f2f2f;
+  --t-cfcfc4: #2d2d2d;
+  --t-d0d0c6: #2c2c2c;
+  --t-d0d3d4: #292929;
+  --t-d2cec4: #2c2c2c;
+  --t-d2ddd3: #252525;
+  --t-d2e9fc: #092740;
+  --t-d3c4a6: #6a58d8;
+  --t-d3cec1: #2d2d2d;
+  --t-d3e3d5: #232323;
+  --t-d4d6cd: #2a2a2a;
+  --t-d4d8ce: #282828;
+  --t-d5d7cd: #292929;
+  --t-d6b254: #a58634;
+  --t-d6c49e: #6a58d8;
+  --t-d6cfbf: #494232;
+  --t-d6d5ce: #292929;
+  --t-d6d9d2: #272727;
+  --t-d6e0d3: #242424;
+  --t-d6e3d5: #222222;
+  --t-d7d4cd: #292929;
+  --t-d7d8cf: #282828;
+  --t-d7ddd7: #242424;
+  --t-d7e0d8: #232323;
+  --t-d8a72a: #c89f34;
+  --t-d8ad69: #7f6df2;
+  --t-d8c8aa: #6a58d8;
+  --t-d8cae7: #312141;
+  --t-d8cdbb: #4d4230;
+  --t-d8cfb9: #4f4630;
+  --t-d8d0c0: #484030;
+  --t-d8d8ce: #282828;
+  --t-d8d8cf: #282828;
+  --t-d9b6b1: #56342f;
+  --t-d9ccb0: #6a58d8;
+  --t-d9d3c7: #2a2a2a;
+  --t-daa958: #7f6df2;
+  --t-dbd1bc: #4c422d;
+  --t-dbdad4: #252525;
+  --t-dbe1db: #212121;
+  --t-dbf5d5: #1a3a12;
+  --t-dcb26f: #6a58d8;
+  --t-dcc79b: #6a58d8;
+  --t-dcdcd2: #262626;
+  --t-dce0d5: #232323;
+  --t-dce2d6: #222222;
+  --t-dce2dc: #202020;
+  --t-dce3dc: #202020;
+  --t-dceade: #1d1d1d;
+  --t-ddc9a4: #6a58d8;
+  --t-ddd2c0: #493e2b;
+  --t-ddd4c5: #443b2b;
+  --t-dde6dc: #1f1f1f;
+  --t-ded4c1: #483e2a;
+  --t-ded6c7: #423a2a;
+  --t-ded8c9: #413a2b;
+  --t-ded9cc: #272727;
+  --t-deddd7: #232323;
+  --t-deded4: #242424;
+  --t-dedfd7: #232323;
+  --t-dfd1b7: #6a58d8;
+  --t-dfdbd0: #252525;
+  --t-dfe6dd: #1f1f1f;
+  --t-dfe7de: #1e1e1e;
+  --t-dfe8dc: #1e1e1e;
+  --t-dfe9dc: #1e1e1e;
+  --t-e0b84d: #ab882b;
+  --t-e0d3b8: #6a58d8;
+  --t-e0d8ca: #403729;
+  --t-e0d9cd: #3d3629;
+  --t-e0e7d5: #375842;
+  --t-e0e9d9: #1f1f1f;
+  --t-e0e9df: #1d1d1d;
+  --t-e1d9ca: #403828;
+  --t-e1eadb: #1e1e1e;
+  --t-e2635a: #a13129;
+  --t-e2bc75: #6a58d8;
+  --t-e2e5e1: #1e1e1e;
+  --t-e3c591: #6a58d8;
+  --t-e3d8bf: #6a58d8;
+  --t-e3e3d9: #212121;
+  --t-e3e8df: #1d1d1d;
+  --t-e3ece3: #1b1b1b;
+  --t-e4bd69: #947126;
+  --t-e4ddcf: #3c3425;
+  --t-e4dfd4: #222222;
+  --t-e4e0d5: #222222;
+  --t-e4ebe2: #1c1c1c;
+  --t-e5be55: #a58326;
+  --t-e5dfd0: #3b3424;
+  --t-e5e5dc: #1f1f1f;
+  --t-e5ebde: #1d1d1d;
+  --t-e5ece3: #1b1b1b;
+  --t-e6c65d: #7f6df2;
+  --t-e6c7c2: #482722;
+  --t-e6d3a8: #6a58d8;
+  --t-e6deec: #1d1d1d;
+  --t-e6e1d5: #212121;
+  --t-e6e2d9: #202020;
+  --t-e6ebe3: #1c1c1c;
+  --t-e6ece340: #222a1e40;
+  --t-e6f0e8: #1a1a1a;
+  --t-e7cdc8: #432721;
+  --t-e7dcc4: #6a58d8;
+  --t-e7ede2: #1b1b1b;
+  --t-e7ede3: #1b1b1b;
+  --t-e7ede5: #1b1b1b;
+  --t-e88f8f: #752121;
+  --t-e8c07e: #6a58d8;
+  --t-e8c7c1: #492620;
+  --t-e8e4db: #1f1f1f;
+  --t-e8ecdf: #1d1d1d;
+  --t-e8ece5: #1b1b1b;
+  --t-e8ede7: #1a1a1a;
+  --t-e8eee4: #1b1b1b;
+  --t-e9e6de: #1d1d1d;
+  --t-e9e9f0: #191919;
+  --t-e9ece4: #1b1b1b;
+  --t-e9eee7: #1a1a1a;
+  --t-ead8b6: #6a58d8;
+  --t-ead9b8: #6a58d8;
+  --t-eae2d1: #6a58d8;
+  --t-eaf0e7: #1a1a1a;
+  --t-ebe5d9: #342c1e;
+  --t-ebeae3: #1c1c1c;
+  --t-ecc1c6: #4a1c21;
+  --t-ecddc1: #6a58d8;
+  --t-ece2d0: #6a58d8;
+  --t-ece6d8: #6a58d8;
+  --t-ece7db: #322c1d;
+  --t-ece9e1: #1c1c1c;
+  --t-edca7f: #82621d;
+  --t-edece2: #1b1b1b;
+  --t-edf0eb: #191919;
+  --t-edf1e9: #191919;
+  --t-edf2ed: #181818;
+  --t-eee0fb: #1f0b33;
+  --t-eee4d1: #6a58d8;
+  --t-eee5f7: #1e112c;
+  --t-eee6d3: #6a58d8;
+  --t-eee6d5: #6a58d8;
+  --t-eee6f7: #1d112b;
+  --t-eee7da: #6a58d8;
+  --t-eee9df: #1c1c1c;
+  --t-eeede8: #1a1a1a;
+  --t-eef0ed: #181818;
+  --t-eef1e7: #191919;
+  --t-eef1e9: #191919;
+  --t-efe6d4: #6a58d8;
+  --t-efe7d6: #6a58d8;
+  --t-efe9dc: #6a58d8;
+  --t-efeade: #6a58d8;
+  --t-efeadf: #6a58d8;
+  --t-f0ebdf: #6a58d8;
+  --t-f0ece3: #1a1a1a;
+  --t-f0f1e9: #191919;
+  --t-f0f3ec: #181818;
+  --t-f0f6fd: #081626;
+  --t-f0faf0: #0e220e;
+  --t-f1e5cc: #6a58d8;
+  --t-f1ebf7: #1c1226;
+  --t-f1ece2: #6a58d8;
+  --t-f1eee7: #191919;
+  --t-f1f2ea: #181818;
+  --t-f1f3eb: #181818;
+  --t-f1f3ef: #171717;
+  --t-f1f4ee: #171717;
+  --t-f2d65a: #6a58d8;
+  --t-f2eadb: #6a58d8;
+  --t-f2ecd9: #6a58d8;
+  --t-f2ecdf: #6a58d8;
+  --t-f2eee2: #6a58d8;
+  --t-f3e7e3: #2c1b16;
+  --t-f3f0e8: #191919;
+  --t-f4cb49: #b08c19;
+  --t-f4e4e1: #2e1814;
+  --t-f4ead7: #6a58d8;
+  --t-f4ecd9: #6a58d8;
+  --t-f4eddf: #6a58d8;
+  --t-f4efe3: #6a58d8;
+  --t-f4efe5: #6a58d8;
+  --t-f4f0e6: #6a58d8;
+  --t-f4f0e7: #191919;
+  --t-f4f1e6: #6a58d8;
+  --t-f5efe4: #6a58d8;
+  --t-f5f6f2: #161616;
+  --t-f5f7f1: #161616;
+  --t-f5faf5: #151515;
+  --t-f6e4e1: #2f1612;
+  --t-f6e7e4: #2c1612;
+  --t-f6e9e6: #2a1712;
+  --t-f6f2e9: #6a58d8;
+  --t-f6f5ee: #171717;
+  --t-f6f7f2: #161616;
+  --t-f7e6bd: #6a58d8;
+  --t-f7e7e4: #2d1511;
+  --t-f7ebc4: #4a3c10;
+  --t-f7f3ea: #6a58d8;
+  --t-f7f4ec: #171717;
+  --t-f8f4ec: #6a58d8;
+  --t-f8f4fd: #140921;
+  --t-f8f6f0: #161616;
+  --t-f8f8f5: #151515;
+  --t-faf8f1: #151515;
+  --t-faf8f2: #151515;
+  --t-faf9f3: #151515;
+  --t-fafbf6: #151515;
+  --t-fbf0d7: #6a58d8;
+  --t-fbf7ee: #6a58d8;
+  --t-fbf8f1: #6a58d8;
+  --t-fbf8ff: #100520;
+  --t-fbfcf7: #141414;
+  --t-fcd8d4: #3e0f09;
+  --t-fdf3f2: #240b08;
+  --t-fdfcf8: #141414;
+  --t-fdfcf9: #141414;
+  --t-ff0000: #db2424;
+  --t-fff0f1: #260608;
+  --t-fff3ee: #281006;
+  --t-fff7e7: #6a58d8;
+  --t-fff7f3: #6a58d8;
+  --t-fff9e2: #332a05;
+  --t-fffaf0: #6a58d8;
+  --t-fffcf3: #6a58d8;
+  --t-fffdf7: #6a58d8;
+  --t-fffef9: #6a58d8;
+  --t-ffff00: #eaea15;
+  --t-ffffff: #131313;
+}
+
+/* 8 位带 alpha 的令牌保持原值，避免破坏半透明叠加关系 */
+
+/* ===========================================================================
+   3. 组件统一层：只改外观（字体 / 圆角 / 阴影 / 配色），不动布局与交互。
+      亮色 = DailyRead 主页；暗色 = Obsidian 默认夜间。
+   =========================================================================== */
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+             "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-editorial: var(--font-ui);
+}
+body, button, input, select, textarea { font-family: var(--font-ui); }
+a, a:visited { color: var(--ui-primary); }
+::selection { background: color-mix(in srgb, var(--ui-primary) 22%, transparent); }
+
+/* 顶栏：主页 .nav 的白底毛玻璃 + 细分隔线 */
+.toolbar, .home-toolbar, .notes-toolbar, .mm-bar, .bar {
+  background: color-mix(in srgb, var(--ui-surface) 94%, transparent);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--ui-border-light);
+}
+
+/* 卡片：12px 圆角 + 三档阴影 + 轻微抬升 */
+.book-card, .feature-card, .settings-section, .plugin-card, .anki-card {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border-light);
+  border-radius: var(--ui-radius);
+  box-shadow: var(--ui-shadow-sm);
+  transition: transform var(--ui-transition), box-shadow var(--ui-transition),
+              border-color var(--ui-transition);
+}
+.book-card:hover, .feature-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--ui-shadow-lg);
+  border-color: transparent;
+}
+
+/* 书库首页：主页 hero 的蓝→紫渐变标题、蓝色品牌块与标签 */
+@supports (-webkit-background-clip: text) {
+  .home-intro h1 {
+    background: linear-gradient(135deg, var(--ui-primary) 0%, #764ba2 100%);
+    -webkit-background-clip: text; background-clip: text;
+    -webkit-text-fill-color: transparent; color: transparent;
+  }
+}
+.brand-mark, .continue-cover, .book-spine { background: var(--ui-primary); }
+.home-intro .eyebrow, .section-tag { color: var(--ui-primary); }
+
+/* 主页主色令牌：screens.css 把 --green 当作整站强调色，统一指向站点蓝。
+   下面几条用与 screens.css 相同（或更高）的特异性，压住它的 ID 级选择器。 */
+:root { --green: var(--ui-primary); }
+.home-toolbar .brand-mark { color: var(--ui-primary); }
+:is(#library-home,#book-overview,#learning-memory) .home-toolbar .brand strong {
+  color: var(--ui-text);
+}
+:is(#library-home,#book-overview,#learning-memory) .home-toolbar .space-navigation button[aria-current="page"] {
+  color: var(--ui-primary);
+}
+/* 当前项的下划线其实是 ::after 伪元素，不是 border-bottom */
+:is(#library-home,#book-overview,#learning-memory) .home-toolbar .space-navigation button[aria-current="page"]::after,
+#learning-memory .space-navigation button[aria-current="page"]::after {
+  background: var(--ui-primary);
+}
+.home-toolbar .space-navigation button[aria-current="page"] {
+  border-bottom-color: var(--ui-primary);
+}
+:is(#library-home,#book-overview,#learning-memory) .home-toolbar > button.primary-action,
+:is(#library-home,#book-overview,#learning-memory) .home-toolbar > .import-button {
+  background: var(--ui-primary); border-color: var(--ui-primary);
+  color: var(--ui-on-accent); border-radius: var(--ui-radius-sm);
+}
+:is(#library-home,#book-overview,#learning-memory) .home-toolbar > button.primary-action:hover,
+:is(#library-home,#book-overview,#learning-memory) .home-toolbar > .import-button:hover {
+  background: var(--ui-primary-dark); border-color: var(--ui-primary-dark);
+  color: var(--ui-on-accent);
+}
+
+/* 主按钮：站点蓝（暗色下自动变 Obsidian 紫） */
+.primary-action, .import-button, button.primary, .btn-primary,
+#save-highlight, #save-note, .settings-primary,
+button[type="submit"].primary {
+  background: var(--ui-primary);
+  border-color: var(--ui-primary);
+  color: var(--ui-on-accent);
+  border-radius: var(--ui-radius-sm);
+  font-weight: 600;
+  transition: background var(--ui-transition), box-shadow var(--ui-transition),
+              transform var(--ui-transition);
+}
+.primary-action:hover, .import-button:hover, button.primary:hover,
+.btn-primary:hover, #save-highlight:hover, #save-note:hover {
+  background: var(--ui-primary-dark);
+  border-color: var(--ui-primary-dark);
+  box-shadow: var(--ui-shadow);
+}
+/* 通用控件：统一边框与圆角，不碰 padding / 尺寸 / display */
+button, input, select, textarea {
+  border-color: var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  transition: border-color var(--ui-transition), background var(--ui-transition),
+              box-shadow var(--ui-transition);
+}
+button:hover, input:hover, select:hover, textarea:hover { border-color: var(--ui-primary-light); }
+:is(button, input, select, textarea, a, [tabindex]):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--ui-primary) 72%, transparent);
+  outline-offset: 2px;
+}
+dialog:not(.panel-mode) {
+  border: 1px solid var(--ui-border-light);
+  border-radius: var(--ui-radius-lg);
+  box-shadow: var(--ui-shadow-lg);
+}
+dialog:not(.panel-mode)::backdrop { background: rgb(15 23 42 / 42%); }
+* { scrollbar-color: var(--ui-border) transparent; scrollbar-width: thin; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb {
+  background: var(--ui-border); border: 2px solid transparent;
+  background-clip: content-box; border-radius: 999px;
+}
+
+/* PDF 纸面在任何主题下都保持原样：不反色、不压暗、不加 sepia。
+   显式覆盖 theme.css 夜间对 canvas / 封面 / 柔和纸色的 brightness 滤镜。 */
+.page canvas, .page > .page-preview { background: #fff; }
+html[data-theme="dark"] .page canvas,
+html[data-theme="dark"] .page > .page-preview,
+html[data-theme="dark"] .reader.soft-paper .page :is(canvas, .page-preview),
+html[data-theme="dark"] .book-cover img,
+html[data-theme="dark"] .cover img { filter: none !important; }
+
+/* 插件页（思维导图 / Anki 制卡）语义变量：与 app 同一套色板。
+   site-ui.css 只在这两个页面引入，其余浮层插件保留自己的深色外观。 */
+:root {
+  --bg: var(--ui-bg-alt); --panel: var(--ui-surface); --line: var(--ui-border);
+  --ink: var(--ui-text); --muted: var(--ui-text-muted);
+  --accent: var(--ui-primary);
+  --accent-soft: color-mix(in srgb, var(--ui-primary) 10%, var(--ui-surface));
+  --danger: var(--ui-error); --node: var(--ui-surface);
+  --node-border: var(--ui-border); --edge: var(--ui-border);
+  --chip: var(--ui-bg-alt);
+  --mark: color-mix(in srgb, var(--ui-primary) 18%, var(--ui-surface));
+}
+[data-theme="dark"] {
+  --bg: #161616; --panel: #1e1e1e; --line: #333333;
+  --ink: #dcddde; --muted: #999999;
+  --accent: #7f6df2; --accent-soft: #2a2340;
+  --danger: #e06c75; --node: #202020; --node-border: #333333;
+  --edge: #3a3a3a; --chip: #252525;
+  --mark: #2d2350;
+}
+html[data-theme="dark"] body { color-scheme: dark; }
+
+/* 夜间关键表面：原主题靠「亮度反相」实现暗色，个别深底标题栏会被翻成浅灰。
+   这里强制把工具栏 / 弹窗 / 侧栏 / 输入框压回 Obsidian 深底浅字。 */
+html[data-theme="dark"] body,
+html[data-theme="dark"] .library-home,
+html[data-theme="dark"] #reader.reader {
+  background: var(--ui-bg); color: var(--ui-text);
+}
+html[data-theme="dark"] .toolbar,
+html[data-theme="dark"] .home-toolbar,
+html[data-theme="dark"] .notes-toolbar,
+html[data-theme="dark"] .plugin-dialog-bar,
+html[data-theme="dark"] .citation-dialog-bar,
+html[data-theme="dark"] .mm-bar,
+html[data-theme="dark"] .bar,
+html[data-theme="dark"] .assistant-panel,
+html[data-theme="dark"] .settings-panel,
+html[data-theme="dark"] dialog:not(.panel-mode) {
+  background: var(--ui-surface);
+  border-color: var(--ui-border);
+  color: var(--ui-text);
+}
+html[data-theme="dark"] .icon-button,
+html[data-theme="dark"] .cardmap-bar-tools button,
+html[data-theme="dark"] .plugin-dialog-close,
+html[data-theme="dark"] .citation-dialog-close,
+html[data-theme="dark"] .marks-toggle,
+html[data-theme="dark"] .reader-controls {
+  color: var(--ui-text-secondary);
+}
+html[data-theme="dark"] input,
+html[data-theme="dark"] select,
+html[data-theme="dark"] textarea {
+  background: var(--ui-bg); color: var(--ui-text);
+  border-color: var(--ui-border);
+}
+html[data-theme="dark"] .book-card,
+html[data-theme="dark"] .feature-card {
+  background: var(--ui-surface); color: var(--ui-text);
+}

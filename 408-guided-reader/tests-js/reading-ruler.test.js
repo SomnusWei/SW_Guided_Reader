@@ -67,3 +67,34 @@ test("浮层开关：文字按钮要用自适应宽度并压过 screens.css 的 
   assert.ok(rule[0].includes("width: auto"), "宽度必须自适应文字");
   assert.ok(rule[0].includes("white-space: nowrap"), "文字不换行");
 });
+
+// 回归背景（2026-12-09）：拖动条原来死钉在 #viewer 左边，宽屏居中排版时离纸面很远。
+// 现在按 .page 的真实边界贴边，并允许在设置页切换到右边。
+test("浮标贴纸边：宿主按 .page 边界定位，且能切到页面右边", async () => {
+  const host = await read("src/reader_service/static/plugin-overlay.js");
+  assert.ok(host.includes('"reading-ruler-grab-side"'), "宿主与设置页共用偏好钥匙");
+  assert.ok(host.includes('"lt-ruler-side-change"'), "改边后要通知宿主重排");
+  assert.ok(host.includes('querySelectorAll?.(".page")'), "必须按真实纸面算边界，不是 viewer 外框");
+  assert.ok(host.includes("leftEdge - viewerRect.left - width"), "左边：整条落在纸边外侧");
+  assert.ok(host.includes("rightEdge - viewerRect.left"), "右边：从纸边外侧起");
+  assert.ok(host.includes("Math.max(0, Math.min(viewerRect.width - width, left))"), "窄屏要夹在可视区内");
+  assert.ok(host.includes("window.addEventListener(GRAB_SIDE_EVENT, sync)"), "切换后立即生效");
+  assert.ok(host.includes("grabLeft: Math.round(parseFloat(entry.grab.style.left) || 0)"),
+    "要把捕获条的真实偏移推给插件页，否则滑块还画在 viewer 左边");
+
+  const overlay = await read("plugins/reading-ruler/overlay.html");
+  assert.ok(overlay.includes("state.grabLeft"), "插件页要接住横向偏移");
+  assert.ok(overlay.includes("state.grabLeft + state.grab / 2"), "滑块/滑轨按偏移绘制");
+
+  const ui = await read("src/reader_service/static/plugins-ui.js");
+  assert.ok(ui.includes("plugin.id === \"reading-ruler\""), "设置页只给阅读尺加这个选项");
+  assert.ok(ui.includes("页面左边") && ui.includes("页面右边"), "左右两个选项都要有");
+  assert.ok(ui.includes("CustomEvent(GRAB_SIDE_EVENT"), "设置页要广播切换事件");
+
+  const help = await read("plugins/reading-ruler/index.html");
+  assert.ok(help.includes("浮标位置"), "插件说明里要告诉用户去哪里改");
+
+  const css = await read("src/reader_service/static/styles.css");
+  assert.ok(css.includes('.plugin-overlay-grab[data-side="right"]::after'), "右边时指示线换到内侧");
+  assert.ok(css.includes(".plugin-side-options button[aria-pressed=\"true\"]"), "选中项要有高亮态");
+});

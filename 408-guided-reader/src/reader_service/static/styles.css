@@ -69,6 +69,10 @@ button, label { -webkit-tap-highlight-color: transparent; }
 .back-button { padding: 8px 10px; cursor: pointer; color: var(--t-5e5a51); background: transparent; border: 0; border-radius: 6px; font-size: 12px; font-weight: 700; }
 .back-button:hover { color: var(--t-252b28); background: var(--t-e8e4db); }
 .reader-controls { display: flex; min-width: 0; align-items: center; gap: 2px; overflow: visible; color: var(--t-5f5b53); }
+/* 缩放百分比与设置不参与「更多」折叠：作为工具栏直接子项常驻最右，
+   flex:0 0 auto 保证空间不足时优先保留，z-index 保证不被左侧溢出的按钮盖住。 */
+.reader-zoom-settings { position: relative; z-index: 1; display: flex; flex: 0 0 auto; align-items: center; gap: 2px; }
+.reader-zoom-settings > .control-divider { flex: none; }
 .icon-button { display: grid; place-items: center; width: 34px; height: 34px; cursor: pointer; color: var(--t-5d5a53); background: transparent; border: 0; border-radius: 7px; font-size: 18px; }
 .icon-button:hover { background: var(--t-e6e2d9); color: var(--t-242a27); }
 .page-control { display: flex; align-items: center; gap: 4px; margin: 0 5px; font-size: 12px; }
@@ -134,6 +138,15 @@ button, label { -webkit-tap-highlight-color: transparent; }
 .reader.assistant-dock-open:not(.assistant-expanded) {
   grid-template-columns: minmax(0, 1fr) var(--assistant-dock-width, 410px);
 }
+/* 停靠左侧：面板占第 1 列，阅读区占第 2 列，拖拽手柄改到面板右缘。 */
+.reader.assistant-dock-open.assistant-dock-left:not(.assistant-expanded) {
+  grid-template-columns: var(--assistant-dock-width, 410px) minmax(0, 1fr);
+}
+.reader.assistant-dock-open.assistant-dock-left:not(.assistant-expanded) .viewer { grid-column: 2; }
+.reader.assistant-dock-open.assistant-dock-left:not(.assistant-expanded) .assistant-panel:not(.assistant-overlay-open) { grid-column: 1; }
+.reader.assistant-dock-left .assistant-panel { border-left: 0; border-right: 1px solid var(--t-c9c1b1); box-shadow: 10px 0 32px rgb(52 46 34 / 18%); }
+.reader.assistant-dock-left .assistant-resize-handle { left: auto; right: -6px; z-index: 3; }
+.reader.assistant-dock-left .assistant-resize-handle::after { left: auto; right: 5px; }
 .viewer:focus-visible { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--t-695b44) 25%, transparent); }
 .visual-select-toggle { flex: none; font: 400 12px var(--font-ui); white-space: nowrap; }
 #reader .toolbar #assistant-toggle { flex: none; white-space: nowrap; }
@@ -226,6 +239,12 @@ button, label { -webkit-tap-highlight-color: transparent; }
   border-bottom: 1px solid color-mix(in srgb, var(--t-ffffff) 8%, transparent);
 }
 .plugin-dialog-title { font-size: 12px; font-weight: 750; letter-spacing: .04em; }
+/* 卡片导图面板的标题栏顺序：标题 … [置顶] [左右分屏] [关闭]。
+   关闭按钮仍是 bar 的直接子元素（普通插件弹窗也要用它），只调 flex order；
+   tools 上的 margin-left:auto 会把这一组整体推到最右。 */
+.plugin-dialog-bar .plugin-dialog-title { order: 1; }
+.plugin-dialog-bar .cardmap-bar-tools { order: 2; }
+.plugin-dialog-bar .plugin-dialog-close { order: 3; flex: 0 0 auto; }
 .plugin-dialog-close {
   width: 30px; height: 26px; cursor: pointer; color: var(--t-c9c3b7); background: transparent;
   border: 0; border-radius: 6px; font-size: 17px; line-height: 1;
@@ -255,6 +274,8 @@ button, label { -webkit-tap-highlight-color: transparent; }
   transition: opacity 120ms ease-out;
 }
 .plugin-overlay-grab:is(:hover, .is-dragging)::after { opacity: 1; }
+/* 浮标贴右边纸时指示线也换到内侧，视觉上贴着 PDF 边线 */
+.plugin-overlay-grab[data-side="right"]::after { inset: 0 auto 0 0; }
 /* 阅读尺开关是文字按钮，不能沿用 marks-toggle 的 32px 方形图标盒——
    否则「收起阅读尺」在 32px 里 nowrap 溢出，压到左边的「问 AI」（2026-11-01 真机实测）。
    screens.css 的 #reader .toolbar :is(...,#inline-more) 借 ID 拿到 (2,1,0) 且后加载，
@@ -264,9 +285,11 @@ button, label { -webkit-tap-highlight-color: transparent; }
   padding: 0 10px; white-space: nowrap; font-size: 11px; font-weight: 750;
 }
 #reader .toolbar #reader-more-menu #plugin-overlay-toggle[aria-pressed="false"] { opacity: .62; }
-/* window 插件的「···」菜单入口（manifest 声明 menu.label）：
-   同一套三级选择器 + 自适应宽度，别让长文案在 32px 方盒里溢出 */
-#reader .toolbar #reader-more-menu .plugin-menu-entry {
+/* window 插件的「···」菜单入口（manifest 声明 menu.label）与「卡片导图」共用：
+   同一套三级选择器 + 自适应宽度，别让长文案在 32px 方盒里溢出。
+   卡片导图用独立类名（不能叫 plugin-menu-entry），否则宿主刷新菜单时会误删。 */
+#reader .toolbar #reader-more-menu .plugin-menu-entry,
+#reader .toolbar #reader-more-menu .cardmap-menu-entry {
   width: auto; min-width: 30px; height: 30px; margin-left: 4px;
   padding: 0 10px; white-space: nowrap; font-size: 11px; font-weight: 750;
 }
@@ -339,6 +362,13 @@ button, label { -webkit-tap-highlight-color: transparent; }
   grid-template-columns: 304px minmax(0, 1fr) var(--assistant-dock-width, 410px);
 }
 .reader.directory-split.assistant-dock-open:not(.assistant-expanded) .assistant-panel:not(.assistant-overlay-open) { grid-column: 3; }
+/* 目录分栏 + 问 AI 停靠左侧：AI 第 1 列、目录第 2 列、阅读区第 3 列。 */
+.reader.directory-split.assistant-dock-open.assistant-dock-left:not(.assistant-expanded) {
+  grid-template-columns: var(--assistant-dock-width, 410px) 304px minmax(0, 1fr);
+}
+.reader.directory-split.assistant-dock-open.assistant-dock-left:not(.assistant-expanded) .outline-panel { grid-column: 2; }
+.reader.directory-split.assistant-dock-open.assistant-dock-left:not(.assistant-expanded) .viewer { grid-column: 3; }
+.reader.directory-split.assistant-dock-open.assistant-dock-left:not(.assistant-expanded) .assistant-panel:not(.assistant-overlay-open) { grid-column: 1; }
 .reader.directory-split.guide-open { grid-template-columns: 304px minmax(0, 1fr) var(--guide-width, 410px); }
 .reader.directory-split.guide-open .guide-panel { grid-column: 3; }
 .reader.directory-nav .viewer { visibility: hidden; }
@@ -854,6 +884,10 @@ button, label { -webkit-tap-highlight-color: transparent; }
     width: min(var(--assistant-dock-width, 390px), 100vw);
   }
   .reader.guide-open .guide-panel { width: min(var(--guide-width, 100vw), 100vw); }
+  .reader.assistant-dock-open.assistant-dock-left:not(.assistant-expanded) .assistant-panel:not(.assistant-overlay-open) {
+    left: 0; right: auto;
+  }
+  .reader.assistant-dock-left .assistant-resize-handle { left: auto; right: -6px; }
   .assistant-panel { top: 68px; width: min(var(--assistant-dock-width, 390px), 100vw); }
   .assistant-model span { display: none; }
   .assistant-model select { width: 165px; max-width: 44vw; }
@@ -1238,6 +1272,10 @@ button, label { -webkit-tap-highlight-color: transparent; }
 .ai-keys-list { display: grid; gap: 8px; margin: 10px 0; }
 .ai-key-badge { margin-left: 8px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-size: 11px; }
 .ai-key-badge.on { border-color: var(--green); color: var(--green); }
+.ai-key-balance-hint { margin: 2px 0 0; font-size: 10px; }
+.settings-check { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; font-size: 12px; color: var(--muted); }
+.settings-check input { accent-color: var(--green); }
+.settings-check input:disabled { opacity: .55; }
 .ai-key-actions { flex: 1; max-width: 320px; }
 .ai-key-input { flex: 1; min-width: 0; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel, var(--t-16211a)); color: var(--text, var(--t-e9e9f0)); font: 12px var(--font-ui); }
 .ai-key-input:focus { outline: 1px solid var(--green); }
@@ -1313,6 +1351,15 @@ button, label { -webkit-tap-highlight-color: transparent; }
 .plugin-info strong { font: 600 13px var(--font-ui); }
 .plugin-meta { color: var(--muted); font-size: 10px; letter-spacing: .04em; }
 .plugin-actions-cell { display: flex; align-items: center; gap: 6px; }
+/* 阅读尺浮标左/右纸边切换：放在插件信息行里，不挤占右侧的打开/启停/卸载按钮 */
+.plugin-side-picker { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 11px; color: var(--muted); }
+.plugin-side-options { display: inline-flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.plugin-side-options button {
+  padding: 3px 9px; border: 0; border-radius: 0;
+  color: var(--muted); background: transparent; cursor: pointer; font-size: 11px;
+}
+.plugin-side-options button + button { border-left: 1px solid var(--line); }
+.plugin-side-options button[aria-pressed="true"] { color: #fff; background: var(--green); }
 .plugin-locked {
   padding: 2px 7px; border: 1px solid var(--line); border-radius: 999px;
   color: var(--muted); font-size: 10px;
@@ -1444,3 +1491,79 @@ button, label { -webkit-tap-highlight-color: transparent; }
   padding: 1px 6px; color: var(--muted); background: color-mix(in srgb, var(--ink) 4%, transparent);
   border-radius: 999px; font-size: 10.5px;
 }
+
+/* 卡片导图：插件弹窗切换成非模态面板（右停靠 / 左停靠 / 悬浮）。
+   复用同一个 #plugin-frame 与宿主代理，插件页本身不需要改。 */
+/* 停靠宽度的唯一真值是窗口比例（20~80%），面板与阅读区共用这一条变量。 */
+:root { --cardmap-ratio: 0.42; --cardmap-width: calc(var(--cardmap-ratio) * 100vw); }
+dialog.plugin-dialog.panel-mode {
+  position: fixed; margin: 0; top: 0; left: auto; right: 0;
+  width: var(--cardmap-width); height: 100vh;
+  max-width: none; max-height: none; border-radius: 0;
+  box-shadow: -6px 0 20px rgb(0 0 0 / 28%); z-index: 24;
+}
+dialog.plugin-dialog.panel-mode[data-cardmap-layout="dock-left"] {
+  left: 0; right: auto; box-shadow: 6px 0 20px rgb(0 0 0 / 28%);
+}
+dialog.plugin-dialog.panel-mode[data-cardmap-layout="float"] {
+  top: 84px; left: auto; right: 28px; height: min(620px, 76vh);
+  width: min(520px, 60vw); min-width: 360px; min-height: 280px;
+  border-radius: 12px; overflow: hidden; resize: both;
+  box-shadow: 0 18px 48px rgb(0 0 0 / 40%);
+}
+dialog.plugin-dialog.panel-mode.is-pinned { z-index: 30; }
+dialog.plugin-dialog.panel-mode::backdrop { background: transparent; }
+dialog.plugin-dialog.panel-mode .plugin-dialog-bar { cursor: default; padding-right: 8px; }
+dialog.plugin-dialog.panel-mode[data-cardmap-layout="float"] .plugin-dialog-bar { cursor: move; }
+.cardmap-bar-tools { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.cardmap-bar-tools button {
+  width: 28px; height: 24px; border: 0; border-radius: 6px; cursor: pointer;
+  color: var(--t-c9c3b7); background: transparent; font-size: 14px; line-height: 1;
+}
+.cardmap-bar-tools button:hover { background: color-mix(in srgb, var(--t-ffffff) 10%, transparent); }
+.cardmap-bar-tools button[aria-pressed="true"] { background: color-mix(in srgb, var(--t-ffffff) 18%, transparent); }
+.cardmap-bar-tools .cardmap-split[aria-pressed="true"] {
+  color: var(--ui-on-accent, #fff);
+  background: var(--ui-primary, #1976d2);
+}
+
+/* 停靠时阅读区真的让出一列：面板是 fixed 浮层，但 #reader 收窄后 PDF 不会被盖住。
+   面板宽度与这里共用 --cardmap-width，永远不会各算各的。 */
+body.cardmap-dock-open #reader.reader {
+  width: calc(100% - var(--cardmap-width));
+}
+body.cardmap-dock-open.cardmap-dock-left #reader.reader {
+  margin-left: var(--cardmap-width);
+}
+/* 中间分屏线：贯穿全高的竖线 + 中间把手，拖动时整条高亮。
+   左停靠时线翻到面板右缘。面板与 #reader 共用 --cardmap-width，拖一次两边同步。 */
+.cardmap-dock-resize {
+  position: absolute; z-index: 5; top: 38px; bottom: 0; left: -5px; width: 11px;
+  cursor: col-resize; touch-action: none;
+}
+.cardmap-dock-resize[hidden] { display: none; }
+.cardmap-dock-resize::before {
+  content: ""; position: absolute; left: 5px; top: 0; bottom: 0; width: 1px;
+  background: var(--ui-border, #d7dee8);
+  transition: background .15s ease, width .15s ease;
+}
+.cardmap-dock-resize::after {
+  content: ""; position: absolute; left: 2px; top: 50%; width: 7px; height: 46px;
+  transform: translateY(-50%); border-radius: 6px;
+  background: var(--ui-surface, #fff);
+  border: 1px solid var(--ui-border, #d7dee8);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 18%);
+}
+.cardmap-dock-resize:hover::before,
+.cardmap-dock-resize.is-dragging::before { width: 2px; background: var(--ui-primary, #1976d2); }
+.cardmap-dock-resize:hover::after,
+.cardmap-dock-resize.is-dragging::after {
+  background: var(--ui-primary, #1976d2); border-color: var(--ui-primary, #1976d2);
+}
+body.cardmap-resizing { cursor: col-resize; user-select: none; }
+body.cardmap-resizing #reader.reader { pointer-events: none; }
+dialog.plugin-dialog.panel-mode[data-cardmap-layout="dock-left"] .cardmap-dock-resize {
+  left: auto; right: -5px;
+}
+.settings-check input[type="range"] { flex: 1; min-width: 0; accent-color: var(--green); }
+.cardmap-width-value { min-width: 46px; text-align: right; font-size: 11px; color: var(--muted); }

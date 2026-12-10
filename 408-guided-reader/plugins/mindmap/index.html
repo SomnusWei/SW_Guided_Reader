@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>思维导图</title>
+<title>卡片导图</title>
 <style>
   :root {
     --bg: #f6f4ef; --panel: #fffdf8; --line: #e2ded4; --ink: #232a27; --muted: #6f6a60;
@@ -90,14 +90,33 @@
     max-width: 150px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom;
   }
   .mm-ref.is-missing { color: var(--muted); text-decoration: line-through; }
+  .mm-wiki {
+    display: inline-block; padding: 0 5px; margin: 0 1px; border-radius: 5px;
+    background: var(--accent-soft); color: var(--accent); font-size: 12px;
+    white-space: nowrap; max-width: 180px; overflow: hidden;
+    text-overflow: ellipsis; vertical-align: bottom;
+    border-bottom: 1px dashed var(--accent); cursor: pointer;
+  }
+  .mm-backlinks { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
   .mm-collapse {
     cursor: pointer; fill: var(--panel); stroke: var(--edge);
   }
   .mm-collapse-label { font-size: 10px; fill: var(--muted); pointer-events: none; }
   .mm-editor {
-    position: absolute; z-index: 4; padding: 10px; resize: none; overflow: hidden;
+    position: absolute; z-index: 12; padding: 10px; resize: none; overflow: hidden;
     background: var(--node); color: var(--ink); border: 2px solid var(--accent);
     border-radius: 10px; font: 13px/20px "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  }
+  .mm-edit-tools { position: absolute; z-index: 13; display: flex; gap: 6px; }
+  .mm-edit-tools button { font-size: 11px; padding: 2px 8px; }
+  .mm-edit-preview {
+    position: absolute; z-index: 11; width: 260px; max-height: 320px; overflow: auto;
+    padding: 10px; background: var(--panel); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 8px; font-size: 12px;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+  }
+  .mm-edit-preview img, .mm-detail-body img {
+    max-width: 100%; height: auto; border-radius: 6px;
   }
   .mm-edge { fill: none; stroke: var(--edge); stroke-width: 1.5; }
 
@@ -154,6 +173,175 @@
     padding: 5px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 7px;
   }
   .mm-dialog-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+
+  .mm-node-body { position: relative; }
+  .mm-node-body.is-card { border-left: 3px solid var(--accent); }
+  .mm-node-body.is-drop-child { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .mm-node-body.is-drop-before { box-shadow: 0 -4px 0 -1px var(--accent); }
+  .mm-node-body.is-drop-after { box-shadow: 0 4px 0 -1px var(--accent); }
+  .mm-card-flip {
+    position: absolute; right: 6px; top: 6px; padding: 1px 6px;
+    font-size: 11px; border: 1px solid var(--line); border-radius: 5px;
+    background: var(--panel); color: var(--muted); cursor: pointer;
+  }
+  .mm-card-source {
+    display: flex; align-items: center; gap: 6px; margin-top: 6px;
+    font-size: 11px; color: var(--muted); border-top: 1px dashed var(--line); padding-top: 4px;
+  }
+  .mm-card-source span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mm-card-source.is-detail { flex-wrap: wrap; }
+  .mm-card-source.is-detail span { flex-basis: 100%; white-space: normal; }
+  .mm-card-jump {
+    flex: none; padding: 0 5px; font-size: 10px; border-radius: 5px;
+    background: var(--chip); color: var(--accent); border: 1px solid var(--line);
+  }
+  .mm-card-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .mm-card-tag {
+    display: inline-block; padding: 0 6px; border-radius: 999px;
+    font-size: 10.5px; line-height: 17px; border: 1px solid transparent; cursor: default;
+  }
+  .mm-card-tag.tone-0 { background: #f6e2df; color: #9c3c30; border-color: #e9c3bc; }
+  .mm-card-tag.tone-1 { background: #e2f0e6; color: #2f6b45; border-color: #c2ddc9; }
+  .mm-card-tag.tone-2 { background: #e2ebf6; color: #2c5688; border-color: #c3d5ea; }
+  .mm-card-tag.tone-3 { background: #f6ecd8; color: #8a641b; border-color: #e8d6ae; }
+  .mm-card-tag.tone-4 { background: #eae5f3; color: #62468d; border-color: #d6cae8; }
+  [data-theme="dark"] .mm-card-tag.tone-0 { background: #4a2b27; color: #f0b7ae; border-color: #6b3b34; }
+  [data-theme="dark"] .mm-card-tag.tone-1 { background: #274033; color: #a9d9b8; border-color: #355941; }
+  [data-theme="dark"] .mm-card-tag.tone-2 { background: #26384d; color: #b3cdee; border-color: #35527a; }
+  [data-theme="dark"] .mm-card-tag.tone-3 { background: #44381f; color: #e9cd92; border-color: #63512a; }
+  [data-theme="dark"] .mm-card-tag.tone-4 { background: #352a48; color: #cdb8ee; border-color: #4b3a68; }
+  .mm-tag-presets { display: flex; flex-wrap: wrap; gap: 5px; }
+  .mm-tag-presets .mm-card-tag { cursor: pointer; }
+  .mm-card-input {
+    width: 100%; box-sizing: border-box; padding: 6px 8px; font: inherit;
+    background: var(--bg); color: var(--ink); border: 1px solid var(--line);
+    border-radius: 7px; min-height: 72px; resize: vertical;
+  }
+  .mm-card-tag-input { min-height: 0; }
+  .mm-hint { margin: 0 0 10px; font-size: 12px; color: var(--muted); }
+  /* 白板画布：点阵背景、自由连线、四边连接点、分组框、框选 */
+  .mm-stage.has-dots {
+    background-image: radial-gradient(circle, var(--line) 1px, transparent 1.2px);
+    background-repeat: repeat;
+  }
+  .mm-board-edge { fill: none; stroke: var(--danger); stroke-width: 1.6; }
+  .mm-board-edge.is-selected { stroke-width: 2.8; }
+  .mm-edge-hit {
+    fill: none; stroke: transparent; stroke-width: 14;
+    pointer-events: stroke; cursor: pointer;
+  }
+  .mm-edge-label {
+    font-size: 12px; fill: var(--muted); paint-order: stroke;
+    stroke: var(--bg); stroke-width: 3;
+  }
+  .mm-link-draft {
+    fill: none; stroke: var(--danger); stroke-width: 1.6;
+    stroke-dasharray: 6 4; pointer-events: none;
+  }
+  .mm-marquee {
+    fill: color-mix(in srgb, var(--accent) 12%, transparent);
+    stroke: var(--accent); stroke-width: 1;
+    stroke-dasharray: 4 3; pointer-events: none;
+  }
+  .mm-port {
+    fill: var(--panel); stroke: var(--accent); stroke-width: 1.2;
+    opacity: 0; cursor: crosshair; transition: opacity .12s;
+  }
+  .mm-node:hover .mm-port, .mm-node.is-selected .mm-port { opacity: 1; }
+  .mm-port:hover { fill: var(--accent); }
+  .mm-resize { fill: var(--accent); opacity: .55; cursor: nwse-resize; }
+  .mm-node:hover .mm-resize, .mm-node.is-selected .mm-resize { opacity: 1; }
+  .mm-board-group rect {
+    fill: color-mix(in srgb, var(--accent) 7%, transparent);
+    stroke: var(--line); stroke-width: 1; stroke-dasharray: 6 4;
+  }
+  .mm-board-group.is-selected rect { stroke: var(--accent); stroke-width: 1.6; }
+  .mm-group-label {
+    height: 100%; padding: 3px 10px; font-size: 12px;
+    color: var(--muted); cursor: move; user-select: none;
+  }
+  .mm-edge-input {
+    width: 100%; box-sizing: border-box; padding: 3px 6px;
+    font: inherit; font-size: 12px; background: var(--panel);
+    color: var(--ink); border: 1px solid var(--accent); border-radius: 5px;
+  }
+  .mm-board-hint {
+    position: absolute; left: 12px; bottom: 10px; font-size: 11px;
+    color: var(--muted); pointer-events: none;
+  }
+  /* 窄面板（并排卡片导图）：侧栏让位给画布，详情改成覆盖式抽屉，工具栏折行。 */
+  body.compact .mm-main { position: relative; }
+  body.compact .mm-side { display: none; }
+  body.compact .mm-detail {
+    position: absolute; z-index: 8; top: 0; right: 0; bottom: 0;
+    width: min(260px, 86%); box-shadow: -8px 0 24px rgb(0 0 0 / 18%);
+  }
+  body.compact .mm-bar { gap: 5px; padding: 6px 8px; }
+  body.compact .mm-bar .mm-meta { display: none; }
+  body.compact .mm-bar input[type="search"] { width: auto; }
+  body.compact .mm-bar select { max-width: 130px; }
+</style>
+<!-- 与 Reader 主界面同一套设计语言（DailyRead 主页 / Obsidian 夜间） -->
+<link rel="stylesheet" href="/site-ui.css">
+<!-- 工具条补强：必须在 site-ui.css 之后，才能压住它给 .mm-bar 的浅色背景。
+     任何宽度下都不压缩中文按钮；深色与宿主标题栏共用一套色板。 -->
+<style>
+  /* backdrop-filter 会造层叠上下文；不抬高整条栏，弹出的「···」菜单会被后面画布盖住点不到。 */
+  .mm-bar { position: relative; z-index: 20; flex-wrap: wrap; align-content: flex-start; row-gap: 6px; }
+  .mm-bar > button, .mm-bar > select, .mm-bar > .mm-more, .mm-bar > .mm-meta {
+    flex: 0 0 auto; white-space: nowrap;
+  }
+  .mm-bar > .mm-meta { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+  .mm-bar > input[type="search"] { flex: 0 1 150px; min-width: 96px; }
+  .mm-bar > .mm-spacer { flex: 1 1 8px; min-width: 0; }
+  .mm-bar > #status {
+    flex: 0 1 160px; min-width: 56px; max-width: 100%;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .mm-bar > button.is-collapsed { display: none !important; }
+
+  /* 拖拽对齐参考线：画在卡片上层，但不吃指针事件。 */
+  #board-guides { pointer-events: none; }
+  .mm-guide {
+    stroke: var(--accent); stroke-width: 1; stroke-dasharray: 4 3; pointer-events: none;
+  }
+  #board-snap-toggle[aria-pressed="true"],
+  .mm-more-menu .mm-more-proxy[data-proxy-for="board-snap-toggle"].is-active {
+    background: var(--accent-soft); border-color: var(--accent); color: var(--accent);
+  }
+  html[data-theme="dark"] #board-snap-toggle[aria-pressed="true"],
+  html[data-theme="dark"] .mm-more-menu .mm-more-proxy[data-proxy-for="board-snap-toggle"].is-active {
+    background: var(--accent-soft); border-color: var(--accent); color: var(--accent);
+  }
+
+  .mm-more { position: relative; margin-left: auto; }
+  .mm-more[hidden] { display: none; }
+  .mm-more-menu {
+    display: none; position: absolute; right: 0; top: calc(100% + 8px); z-index: 30;
+    flex-direction: column; gap: 4px; min-width: 132px; padding: 6px;
+    background: var(--ui-surface, var(--panel)); color: var(--ui-text, var(--ink));
+    border: 1px solid var(--ui-border, var(--line)); border-radius: 10px;
+    box-shadow: 0 10px 26px rgb(0 0 0 / 28%);
+  }
+  .mm-more.open .mm-more-menu { display: flex; }
+  .mm-more-menu button {
+    text-align: left; font-size: 12px; white-space: nowrap;
+    background: transparent; border-color: transparent;
+  }
+  .mm-more-menu button:hover { background: var(--accent-soft); }
+
+  html[data-theme="dark"] .mm-bar {
+    background: var(--ui-surface); border-bottom-color: var(--ui-border); color: var(--ui-text);
+  }
+  html[data-theme="dark"] .mm-bar > button,
+  html[data-theme="dark"] .mm-bar > select,
+  html[data-theme="dark"] .mm-bar > input[type="search"] {
+    background: var(--ui-bg); color: var(--ui-text); border-color: var(--ui-border);
+  }
+  html[data-theme="dark"] .mm-more-menu {
+    background: var(--ui-surface); color: var(--ui-text); border-color: var(--ui-border);
+  }
+  html[data-theme="dark"] .mm-more-menu button { color: var(--ui-text); }
 </style>
 </head>
 <body data-theme="light">
@@ -163,6 +351,11 @@
     <button id="graph-sweep" type="button" title="按章节把本书批注摊成一张新导图">从批注生成</button>
     <button id="graph-manage" type="button" title="重命名或删除这张导图">管理</button>
     <button id="graph-export" type="button" title="导出为 Markdown（可选保存位置）">导出</button>
+    <button id="board-image-export" type="button" title="把白板导出为 PNG 图片（可选保存位置）">导出图片</button>
+    <button id="card-anki-export" type="button" title="把本图的卡片批量导出成 Anki .apkg">导出 Anki</button>
+    <button id="board-layout-toggle" type="button" title="在树状布局与白板画布之间切换">切到白板</button>
+    <button id="board-snap-toggle" type="button" aria-pressed="true" title="拖拽卡片时自动对齐其它卡片（按住 Alt 临时关闭）">对齐吸附</button>
+    <button id="board-add-group" type="button" title="选中多张卡片后点此成组；未选中时新建空框" hidden>＋ 分组</button>
     <span id="graph-meta" class="mm-meta"></span>
     <span class="mm-spacer"></span>
     <input id="node-search" type="search" placeholder="搜节点…" aria-label="搜索节点">
@@ -172,6 +365,10 @@
     <button id="undo" type="button" title="撤销（Ctrl+Z）" disabled>↶</button>
     <button id="redo" type="button" title="重做（Ctrl+Shift+Z）" disabled>↷</button>
     <span id="status" class="mm-status" role="status"></span>
+    <div class="mm-more" id="mm-more" hidden>
+      <button id="mm-more-toggle" type="button" aria-haspopup="true" aria-expanded="false" title="更多工具">···</button>
+      <div class="mm-more-menu" id="mm-more-menu"></div>
+    </div>
   </header>
 
   <main class="mm-main">
@@ -184,14 +381,24 @@
     </aside>
 
     <section class="mm-stage" id="stage">
-      <svg id="canvas" role="img" aria-label="思维导图画布">
+      <svg id="canvas" role="img" aria-label="卡片导图画布">
+        <defs>
+          <marker id="mm-arrow" viewBox="0 0 10 10" refX="9" refY="5"
+                  markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0 0 L10 5 L0 10 z" fill="context-stroke"></path>
+          </marker>
+        </defs>
         <g id="viewport">
+          <g id="board-groups"></g>
           <g id="edges"></g>
           <g id="nodes"></g>
+          <g id="board-overlay"></g>
+          <g id="board-guides"></g>
         </g>
       </svg>
       <div id="mention" class="mm-mention" hidden></div>
       <div id="empty-hint" class="mm-empty" hidden></div>
+      <div id="board-hint" class="mm-board-hint" hidden>空白处拖出框选 · 按住 Shift 拖动平移 · Ctrl+滚轮缩放 · 拖卡片四边中点连线</div>
     </section>
 
     <aside id="detail" class="mm-detail" hidden></aside>
@@ -223,6 +430,110 @@
     </form>
   </dialog>
 
+  <dialog id="anki-export-dialog" class="mm-dialog">
+    <form method="dialog" id="anki-export-form">
+      <p id="anki-export-summary" class="mm-meta"></p>
+      <div class="mm-field">
+        <label for="anki-deck-name">牌组名（支持 父::子）</label>
+        <input id="anki-deck-name" name="deck" maxlength="120" placeholder="留空则用书名">
+      </div>
+      <p class="mm-hint">导出的填空卡：正面是原文摘录，背面是「自己的理解」。重复导出会更新已有卡片，不会越导越多。</p>
+      <div class="mm-dialog-actions">
+        <button type="button" id="anki-export-cancel">取消</button>
+        <button type="submit" class="primary" id="anki-export-submit">导出 .apkg</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script>
+    // 顶部两条栏：宿主标题栏 + 插件工具条。这里管工具条自适应与主题镜像。
+    (function () {
+      const bar = document.querySelector(".mm-bar");
+      const more = document.getElementById("mm-more");
+      const toggle = document.getElementById("mm-more-toggle");
+      const menu = document.getElementById("mm-more-menu");
+      // 低频按钮：放不下时按这个顺序收进「···」，生成等价代理，功能不丢。
+      const ids = ["graph-sweep", "graph-manage", "graph-export", "board-image-export",
+                   "card-anki-export", "undo", "redo", "search-prev", "search-next",
+                   "board-snap-toggle"];
+      const ONE_ROW = 58;
+      const proxies = new Map();
+      let queued = false;
+
+      // 窄面板（并排导图）下收起侧栏与详情宽度，画布仍可用。
+      function syncCompact() {
+        document.body.classList.toggle("compact", window.innerWidth < 560);
+      }
+      // site-ui.css 的深色规则挂在 html[data-theme]，插件页主题挂在 body[data-theme]；
+      // 不同步就会出现「白底工具条 + 黑按钮」，与宿主标题栏割裂。
+      function syncThemeRoot() {
+        document.documentElement.dataset.theme = document.body.dataset.theme || "light";
+      }
+      function closeMore() {
+        more.classList.remove("open");
+        toggle.setAttribute("aria-expanded", "false");
+      }
+      function restore() {
+        for (const [id, proxy] of proxies) {
+          document.getElementById(id)?.classList.remove("is-collapsed");
+          proxy.remove();
+        }
+        proxies.clear();
+        closeMore();
+      }
+      function fit() {
+        restore();
+        for (const id of ids) {
+          if (bar.getBoundingClientRect().height <= ONE_ROW) break;
+          const el = document.getElementById(id);
+          if (!el || el.hidden || getComputedStyle(el).display === "none") continue;
+          el.classList.add("is-collapsed");
+          const proxy = document.createElement("button");
+          proxy.type = "button";
+          proxy.className = "mm-more-proxy";
+          proxy.dataset.proxyFor = id;
+          const label = el.textContent.trim();
+          // 「↶ / ↷」这类纯符号在菜单里看不懂，改用 title 的完整说明。
+          proxy.textContent = label.length > 1 ? label : (el.title || label || id);
+          proxy.title = el.title || "";
+          proxy.disabled = Boolean(el.disabled);
+          // 「对齐吸附」折叠后仍要显示当前开关状态。
+          if (el.getAttribute("aria-pressed") === "true") {
+            proxy.setAttribute("aria-pressed", "true");
+            proxy.classList.add("is-active");
+          }
+          proxy.addEventListener("click", () => { if (!el.disabled) el.click(); closeMore(); });
+          menu.append(proxy);
+          proxies.set(id, proxy);
+        }
+        const needHidden = proxies.size === 0;
+        if (more.hidden !== needHidden) more.hidden = needHidden;
+      }
+      function schedule() {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(() => { queued = false; fit(); });
+      }
+      toggle.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const open = more.classList.toggle("open");
+        toggle.setAttribute("aria-expanded", String(open));
+      });
+      document.addEventListener("click", (event) => {
+        if (!more.contains(event.target)) closeMore();
+      });
+      new MutationObserver(syncThemeRoot).observe(document.body, {
+        attributes: true, attributeFilter: ["data-theme"],
+      });
+      new MutationObserver(schedule).observe(bar, {
+        subtree: true, attributes: true, attributeFilter: ["hidden"],
+      });
+      window.addEventListener("resize", () => { syncCompact(); schedule(); });
+      syncThemeRoot();
+      syncCompact();
+      schedule();
+    })();
+  </script>
   <script type="module" src="./canvas.js"></script>
 </body>
 </html>

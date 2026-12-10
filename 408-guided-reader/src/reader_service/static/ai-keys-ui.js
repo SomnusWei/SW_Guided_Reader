@@ -9,7 +9,7 @@ export function createAiKeysSettings({api, announce}) {
   heading.textContent = "AI 模型密钥";
   const hint = document.createElement("p");
   hint.className = "settings-hint";
-  hint.textContent = "为需要的模型厂商保存 API Key（存入本机凭据管理器，不上传）。保存后即可在问 AI 时使用对应厂商；豆包/自定义还需按 .env.example 配置模型接入点。";
+  hint.textContent = "为需要的模型厂商保存 API Key（存入本机凭据管理器，不上传）。保存后该模型才会出现在问 AI 的模型列表里，并显示账户余额；未配置 Key 的模型不显示。豆包/自定义还需按 .env.example 配置模型接入点。";
   const list = document.createElement("div");
   list.className = "ai-keys-list";
   const status = document.createElement("p");
@@ -41,6 +41,11 @@ export function createAiKeysSettings({api, announce}) {
       ? `${provider.name} · 默认模型 ${provider.default_model}`
       : `${provider.name} · 需自行配置模型`;
     info.append(endpoint);
+    const balanceHint = document.createElement("p");
+    balanceHint.className = "settings-hint ai-key-balance-hint";
+    balanceHint.textContent = provider.balance_supported
+      ? "可查询账户余额" : "该厂商暂未提供余额查询接口";
+    info.append(balanceHint);
 
     const actions = document.createElement("div");
     actions.className = "skill-actions ai-key-actions";
@@ -59,7 +64,7 @@ export function createAiKeysSettings({api, announce}) {
 
     const clear = document.createElement("button");
     clear.type = "button";
-    save.className = "settings-action";
+    clear.className = "settings-action";
     clear.textContent = "清除";
     clear.disabled = !provider.configured;
 
@@ -88,6 +93,7 @@ export function createAiKeysSettings({api, announce}) {
         clear.disabled = false;
         setStatus(`${provider.display_name} 密钥已保存。`);
         announce?.(`${provider.display_name} 密钥已保存。`);
+        window.dispatchEvent(new CustomEvent("assistant-keys-changed"));
       } catch (error) {
         setStatus(`${provider.display_name}：${error.message || "密钥未保存。"}`, true);
       } finally {
@@ -105,6 +111,7 @@ export function createAiKeysSettings({api, announce}) {
         badge.classList.remove("on");
         input.placeholder = "输入 API Key";
         setStatus(`${provider.display_name} 密钥已清除。`);
+        window.dispatchEvent(new CustomEvent("assistant-keys-changed"));
       } catch (error) {
         setStatus(`${provider.display_name}：${error.message || "密钥未清除。"}`, true);
       } finally {

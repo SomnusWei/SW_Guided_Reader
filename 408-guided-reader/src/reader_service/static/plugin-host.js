@@ -63,6 +63,7 @@ export function createPluginHost({
     loaded: false,
     pending: null,
     lastContext: null,
+    panelMode: false,
   };
 
   function dialog() {
@@ -164,7 +165,7 @@ export function createPluginHost({
     return dialog();
   }
 
-  function open(pluginId, { action = null, text = "" } = {}) {
+  function open(pluginId, { action = null, text = "", panel = false } = {}) {
     const element = ensureDialog();
     const plugin = state.plugins.get(pluginId);
     if (!element || !plugin) {
@@ -200,9 +201,16 @@ export function createPluginHost({
       };
       target.src = pluginUrl(plugin.url, { action, text, theme });
     }
-    if (typeof element.showModal === "function" && !element.open) {
+    state.panelMode = Boolean(panel);
+    element.classList.toggle("panel-mode", state.panelMode);
+    if (element.open) element.close();
+    if (state.panelMode) {
+      // 非模态：PDF 仍可选字、翻页、划线，这是「边读边成卡」的前提
+      if (typeof element.show === "function") element.show();
+      else element.setAttribute("open", "");
+    } else if (typeof element.showModal === "function") {
       element.showModal();
-    } else if (!element.open) {
+    } else {
       element.setAttribute("open", "");
     }
     return context;
@@ -212,7 +220,29 @@ export function createPluginHost({
     return open(pluginId, { action: null, text: "" });
   }
 
+  // 卡片导图：同一个 iframe 换成非模态面板，插件页与代理链路完全复用。
+  function openPanel(pluginId) {
+    return open(pluginId, { action: null, text: "", panel: true });
+  }
+
+  function isPanelOpen() {
+    return Boolean(state.panelMode && dialog()?.open);
+  }
+
+  // 宿主主动推给插件页（「一键成卡」用），插件页在 message 监听里接收。
+  function sendToPlugin(payload) {
+    const target = frame();
+    if (!target?.contentWindow) return false;
+    try {
+      target.contentWindow.postMessage(payload, "*");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function close() {
+    state.panelMode = false;
     const element = dialog();
     const target = frame();
     if (target) {
@@ -221,6 +251,8 @@ export function createPluginHost({
       target.removeAttribute("data-plugin");
     }
     if (!element) return;
+    // 面板类名必须跟着 open 一起清掉：cardmap-panel 靠这两个状态回收阅读区让位
+    element.classList.remove("panel-mode");
     if (typeof element.close === "function" && element.open) element.close();
     else element.removeAttribute("open");
   }
@@ -342,7 +374,8 @@ export function createPluginHost({
       const page = Number(data.page);
       if (Number.isFinite(page) && page >= 0 && typeof onRevealPage === "function") {
         const offset = Number(data.offset);
-        close();
+        // 面板模式下不关面板：原文与导图同屏才是这个功能的意义
+        if (!state.panelMode) close();
         onRevealPage(page, Number.isFinite(offset) ? offset : 0);
       }
       return;
@@ -357,7 +390,7 @@ export function createPluginHost({
     document.getElementById(CLOSE_ID)?.addEventListener("click", close);
     host.addEventListener("click", (event) => {
       // 点遮罩关闭：dialog 的 padding 区域就是遮罩
-      if (event.target === host) close();
+      if (event.target === host && !state.panelMode) close();
     });
     host.addEventListener("cancel", (event) => {
       event.preventDefault();
@@ -377,6 +410,9 @@ export function createPluginHost({
     refresh,
     open,
     openWindow,
+    openPanel,
+    isPanelOpen,
+    sendToPlugin,
     close,
     pushTheme,
     renderSelectionActions,

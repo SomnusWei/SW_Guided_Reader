@@ -7,12 +7,14 @@
 // 携带的批注原文，走字符串拼接等于把 XSS 面留给插件。
 
 export const REF_SOURCE = "@\\{([0-9a-fA-F-]{36})\\|([^}\\n]{0,200})\\}";
+export const WIKI_SOURCE = "\\[\\[([^\\]\\n]{1,120})\\]\\]";
 const INLINE = new RegExp(
-  `${REF_SOURCE}`                     // 1,2 引用
-  + "|\\*\\*([^*\\n]+)\\*\\*"        // 3 粗体
-  + "|`([^`\\n]+)`"                   // 4 行内代码
-  + "|~~([^~\\n]+)~~"                 // 5 删除线
-  + "|\\*([^*\\n]+)\\*",              // 6 斜体
+  `${REF_SOURCE}`                     // 1,2 批注引用
+  + `|${WIKI_SOURCE}`                 // 3 卡片双向链接 [[标题]]
+  + "|\\*\\*([^*\\n]+)\\*\\*"        // 4 粗体
+  + "|`([^`\\n]+)`"                   // 5 行内代码
+  + "|~~([^~\\n]+)~~"                 // 6 删除线
+  + "|\\*([^*\\n]+)\\*",              // 7 斜体
   "g",
 );
 
@@ -29,7 +31,20 @@ export function parseRefs(text) {
   return found;
 }
 
-export function renderInline(text, { onRef = null, empty = "" } = {}) {
+/** 卡片间 [[标题]] 链接：按标题文本解析，重名时由调用方取第一张。 */
+export function parseWikiLinks(text) {
+  const found = [];
+  const seen = new Set();
+  for (const match of String(text || "").matchAll(new RegExp(WIKI_SOURCE, "g"))) {
+    const label = match[1].trim();
+    if (!label || seen.has(label.toLowerCase())) continue;
+    seen.add(label.toLowerCase());
+    found.push({ label, start: match.index, end: match.index + match[0].length });
+  }
+  return found;
+}
+
+export function renderInline(text, { onRef = null, onWiki = null, empty = "" } = {}) {
   const fragment = document.createDocumentFragment();
   const source = String(text ?? "");
   if (!source.trim()) {
@@ -44,18 +59,18 @@ export function renderInline(text, { onRef = null, empty = "" } = {}) {
   const lines = source.split("\n");
   lines.forEach((line, index) => {
     if (index > 0) fragment.append(document.createElement("br"));
-    appendLine(fragment, line, onRef);
+    appendLine(fragment, line, onRef, onWiki);
   });
   return fragment;
 }
 
-function appendLine(parent, line, onRef) {
+function appendLine(parent, line, onRef, onWiki) {
   let cursor = 0;
   for (const match of line.matchAll(INLINE)) {
     if (match.index > cursor) {
       parent.append(document.createTextNode(line.slice(cursor, match.index)));
     }
-    parent.append(decorate(match, onRef));
+    parent.append(decorate(match, onRef, onWiki));
     cursor = match.index + match[0].length;
   }
   if (cursor < line.length) {
@@ -63,7 +78,7 @@ function appendLine(parent, line, onRef) {
   }
 }
 
-function decorate(match, onRef) {
+function decorate(match, onRef, onWiki) {
   if (match[1]) {
     const chip = document.createElement("span");
     chip.className = "mm-ref";
@@ -85,9 +100,30 @@ function decorate(match, onRef) {
     }
     return chip;
   }
-  const tag = match[3] ? "strong" : match[4] ? "code" : match[5] ? "del" : "em";
+  if (match[3]) {
+    const chip = document.createElement("span");
+    chip.className = "mm-wiki";
+    chip.dataset.wiki = match[3];
+    chip.setAttribute("role", "button");
+    chip.setAttribute("tabindex", "0");
+    chip.title = `跳到卡片：${match[3]}`;
+    chip.textContent = match[3];
+    if (typeof onWiki === "function") {
+      const fire = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onWiki(match[3]);
+      };
+      chip.addEventListener("click", fire);
+      chip.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") fire(event);
+      });
+    }
+    return chip;
+  }
+  const tag = match[4] ? "strong" : match[5] ? "code" : match[6] ? "del" : "em";
   const element = document.createElement(tag);
-  element.textContent = match[3] || match[4] || match[5] || match[6] || "";
+  element.textContent = match[4] || match[5] || match[6] || match[7] || "";
   return element;
 }
 
@@ -120,6 +156,7 @@ export function insertRef(text, mention, ref) {
 export function plainPreview(text, limit = 40) {
   const source = String(text || "")
     .replace(new RegExp(REF_SOURCE, "g"), (_all, _id, label) => label || "引用")
+    .replace(new RegExp(WIKI_SOURCE, "g"), (_all, label) => label)
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/~~([^~]+)~~/g, "$1")
     .replace(/`([^`]+)`/g, "$1")

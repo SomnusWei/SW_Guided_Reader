@@ -11,6 +11,12 @@ from .credentials import (
     read_provider_credential,
     write_provider_credential,
 )
+from .balance import (
+    BALANCE_SUPPORTED_PROVIDERS,
+    BalanceLookupError,
+    ProviderBalanceService,
+    balance_supported,
+)
 from .registry import (
     PROVIDER_NAMES,
     PROVIDER_PRESETS,
@@ -32,6 +38,8 @@ from .runtime import (
 
 __all__ = [
     "AgentRuntime",
+    "BALANCE_SUPPORTED_PROVIDERS",
+    "BalanceLookupError",
     "DEEPSEEK_CREDENTIAL_TARGET",
     "PROVIDER_CREDENTIAL_TARGETS",
     "PROVIDER_NAMES",
@@ -40,6 +48,7 @@ __all__ = [
     "DeepSeekAdapter",
     "OpenAICompatibleAdapter",
     "PayloadInspector",
+    "ProviderBalanceService",
     "ProviderConfig",
     "ProviderCompletion",
     "ProviderFailure",
@@ -47,6 +56,7 @@ __all__ = [
     "ProviderResponse",
     "ProviderRuntimeSet",
     "StreamConsumerDisconnected",
+    "balance_supported",
     "delete_provider_credential",
     "provider_display_name",
     "provider_preset",

@@ -820,3 +820,87 @@ body,button,input,select,textarea { font-family:var(--font-ui); }
 :is(#library-home,#book-overview,#learning-memory) .home-toolbar button:focus-visible { outline:2px solid var(--t-829887)!important;outline-offset:3px; }
 @media(prefers-reduced-motion:reduce) { :is(#library-home,#book-overview,#learning-memory) .home-toolbar button { transition:none; } }
 @media(max-width:700px) { :is(#library-home,#book-overview,#learning-memory) .home-toolbar { padding-inline:16px;gap:12px; } }
+
+/* ---------- 问 AI 面板：余额前缀 + 停靠左/右侧 / 悬浮窗口（2.2.12） ---------- */
+#reader #assistant-panel .assistant-model-control { display:flex; align-items:center; flex-wrap:wrap; gap:3px 5px; min-width:0; }
+#reader #assistant-panel .assistant-balance { order:-2; color:var(--t-82796a); font-size:10px; white-space:nowrap; }
+#reader #assistant-panel .assistant-balance[hidden],
+#reader #assistant-panel .assistant-balance-refresh[hidden] { display:none; }
+#reader #assistant-panel .assistant-balance-refresh {
+  order:-1; width:20px; height:20px; padding:0; border:0; border-radius:4px;
+  background:transparent; color:var(--t-82796a); font-size:12px; line-height:1; cursor:pointer;
+}
+#reader #assistant-panel .assistant-balance-refresh:hover { background:var(--t-e9eee7); }
+#reader #assistant-panel .assistant-model-lock { flex-basis:100%; }
+#reader #assistant-panel .composer-choice-balance { display:block; margin-top:2px; color:var(--t-8b857b); font-size:10px; font-weight:400; }
+
+/* 只在悬浮模式出现的控件：默认隐藏，避免影响停靠布局 */
+#reader #assistant-panel .assistant-float-only { display:none !important; }
+#reader.assistant-float-mode #assistant-panel .assistant-float-only { display:block !important; }
+#reader.assistant-float-mode #assistant-panel .assistant-float-hint {
+  flex:none; margin:0 0 8px; padding:5px 8px; color:var(--t-8b8477); font-size:10px;
+  background:var(--t-f3efe5); border-radius:5px; cursor:default;
+}
+#reader.assistant-float-mode #assistant-panel #assistant-drag-head { cursor:move; user-select:none; touch-action:none; }
+#reader.assistant-float-mode #assistant-panel #assistant-expand,
+#reader.assistant-float-mode #assistant-panel #master-expand,
+#reader.assistant-float-mode #assistant-panel #assistant-resize-handle { display:none !important; }
+
+#reader.assistant-float-mode #assistant-panel,
+#reader.portrait-mode.assistant-float-mode #assistant-panel {
+  position:fixed; z-index:22; top:84px; left:auto; right:28px; bottom:auto;
+  width:480px; height:620px; min-width:360px; min-height:280px;
+  grid-column:auto; grid-row:auto; max-height:none;
+  padding:14px; border:1px solid var(--t-c9c1b1); border-radius:12px;
+  box-shadow:0 14px 44px rgb(52 46 34 / 22%); overflow:visible;
+}
+#reader.assistant-float-mode #assistant-panel.pinned,
+#reader.portrait-mode.assistant-float-mode #assistant-panel.pinned {
+  z-index:30; box-shadow:0 18px 56px rgb(52 46 34 / 30%);
+}
+#reader.assistant-float-mode #assistant-panel .notes-pin[aria-pressed="true"] {
+  color:var(--t-8a6420); background:var(--t-f3e8cf);
+}
+
+/* ---------------------------------------------------------------------------
+   顶栏防挤压（2026-12-08）：任意窗口宽度 / 系统显示缩放下都不重叠、不裁字。
+   1) 页码组原本 left:50% 绝对居中，会直接压到右侧按钮组上；改回参与 flex 流；
+   2) 按钮组不再限宽 50%，所有按钮禁止被 flex 压到比文字还窄；
+   3) 真的放不下时由 toolbar-fit.js 把低频按钮收进「···」弹出菜单（代理按钮
+      点得到原功能），书库 / 书名 / 页码 / 缩放 / 设置始终常驻。
+   --------------------------------------------------------------------------- */
+#reader .toolbar > .reader-page-controls {
+  position:static;left:auto;top:auto;transform:none;flex:0 0 auto;margin-inline:auto;
+}
+#reader .toolbar .book-heading { max-width:none;flex:0 1 auto; }
+#reader .toolbar .reader-controls { max-width:none;margin-left:0;flex:0 1 auto; }
+#reader .toolbar .reader-controls > *,
+#reader .toolbar .reader-more-menu > * { flex:0 0 auto; }
+#reader .toolbar :is(button,input) { white-space:nowrap; }
+#reader .toolbar [data-toolbar-collapsed="true"] { display:none !important; }
+
+/* 折叠菜单：.is-fit 由 toolbar-fit.js 按实际可用宽度切换，960px 媒体查询互为兜底 */
+#reader .toolbar.is-fit .reader-more { position:relative;display:block;flex:none; }
+#reader .toolbar.is-fit .reader-more > #reader-more-toggle {
+  display:flex;align-items:center;justify-content:center;width:32px;height:32px;
+  padding:0;cursor:pointer;color:var(--t-526052);background:var(--t-f1f2ea);
+  border:1px solid var(--t-c9cec3);border-radius:6px;
+}
+#reader .toolbar.is-fit .reader-more > .reader-more-menu { display:none; }
+#reader .toolbar.is-fit .reader-more.open > .reader-more-menu {
+  position:absolute;z-index:31;top:38px;right:0;display:flex;flex-wrap:wrap;
+  align-items:center;gap:4px;min-width:max-content;max-width:min(460px,70vw);
+  padding:6px;color:var(--t-526052);background:var(--t-f6f5ee);
+  border:1px solid var(--t-ccccc2);border-radius:8px;box-shadow:0 3px 12px #26332b18;
+}
+#reader .toolbar .reader-more-menu > .control-divider { display:none; }
+/* 收进菜单后字号回到 12px：顶栏为省地方用 11px，弹出菜单里不必再压缩 */
+#reader .toolbar .reader-more.open > #reader-more-menu > button { font-size:12px; }
+#reader .toolbar .toolbar-overflow-proxy {
+  height:30px;padding:0 10px;font-size:12px;white-space:nowrap;cursor:pointer;
+  color:var(--t-526052);background:var(--t-ffffff);
+  border:1px solid var(--t-c9cec3);border-radius:6px;
+}
+#reader .toolbar .toolbar-overflow-proxy:hover {
+  color:var(--t-304d3e);background:var(--t-e3e8df);border-color:var(--t-94a694);
+}

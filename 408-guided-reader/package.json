@@ -22,7 +22,18 @@
     "test:e2e:knowledge:real": "node tests-e2e/knowledge-map-real-provider.mjs",
     "test:e2e:ask:real": "node tests-e2e/ask-about-this-real.mjs",
     "test:e2e:bakeoff:real": "node tests-e2e/provider-bakeoff-real.mjs",
-    "test:e2e:recovery": "node tests-e2e/preparation-recovery.mjs"
+    "test:e2e:recovery": "node tests-e2e/preparation-recovery.mjs",
+    "test:e2e:assistant-layout": "node tests-e2e/assistant-panel-layout.mjs",
+    "test:e2e:cardmap-panel": "node tests-e2e/cardmap-panel.mjs",
+    "test:e2e:cardmap-flow": "node tests-e2e/cardmap-flow.mjs",
+    "test:e2e:cardmap-board": "node tests-e2e/cardmap-board.mjs",
+    "test:e2e:cardmap-snap": "node tests-e2e/cardmap-snap.mjs",
+    "test:e2e:cardmap-features": "node tests-e2e/cardmap-features.mjs",
+    "test:e2e:site-ui": "node tests-e2e/site-ui.mjs",
+    "test:e2e:toolbar-fit": "node tests-e2e/toolbar-fit.mjs",
+    "test:e2e:mindmap-bar": "node tests-e2e/mindmap-bar.mjs",
+    "test:e2e:annotation-colors": "node tests-e2e/annotation-colors.mjs",
+    "test:e2e:ruler-page-edge": "node tests-e2e/ruler-page-edge.mjs"
   },
   "dependencies": {
     "dompurify": "3.4.14",

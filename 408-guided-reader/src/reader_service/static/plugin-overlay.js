@@ -9,6 +9,17 @@
 //     指针位置转发进插件页。插件页只负责画。
 const HOST_ID = "plugin-overlay-host";
 const GRAB_CLASS = "plugin-overlay-grab";
+// 阅读尺浮标贴哪一侧 PDF 纸边。偏好存在本地，设置页与浮层宿主共用同一把钥匙。
+const GRAB_SIDE_KEY = "reading-ruler-grab-side";
+const GRAB_SIDE_EVENT = "lt-ruler-side-change";
+
+function readGrabSide() {
+  try {
+    return localStorage.getItem(GRAB_SIDE_KEY) === "right" ? "right" : "left";
+  } catch {
+    return "left";
+  }
+}
 
 export function createPluginOverlayHost({
   request,
@@ -84,13 +95,39 @@ export function createPluginOverlayHost({
     return `${base}${base.includes("?") ? "&" : "?"}theme=${theme}&surface=overlay`;
   }
 
-  // 拖动条几何来自 manifest（默认贴左 56px）
+  // 拖动条宽度来自 manifest；横向位置跟**PDF 纸面边缘**走，而不是 #viewer 外框。
+  // 宽屏下纸面居中，固定在 viewer 左边会让浮标离正文很远（用户实测不方便）。
+  // 左侧：整条 56px 落在纸边外侧，滑块中心距纸边约 28px；
+  // 右侧：同理落在右边纸边外侧。缩放 / 双页 / 停靠面板后由 sync() 重算。
   function applyGrab(entry) {
     const grab = entry.plugin.overlay?.grab || {};
-    const left = Number.isFinite(Number(grab.left)) ? Number(grab.left) : 0;
     const width = Number.isFinite(Number(grab.width)) ? Number(grab.width) : 56;
-    entry.grab.style.left = `${left}px`;
+    const fallback = Number.isFinite(Number(grab.left)) ? Number(grab.left) : 0;
+    const viewer = getViewer();
+    const viewerRect = viewer?.getBoundingClientRect();
+    const side = readGrabSide();
+    let left = fallback;
+    if (viewerRect && viewerRect.width > 40) {
+      const pages = [...(viewer.querySelectorAll?.(".page") || [])]
+        .map((page) => page.getBoundingClientRect())
+        .filter((rect) => rect.width > 40 && rect.height > 40
+          && rect.bottom > viewerRect.top && rect.top < viewerRect.bottom);
+      if (pages.length) {
+        if (side === "right") {
+          const rightEdge = Math.max(...pages.map((rect) => rect.right));
+          left = rightEdge - viewerRect.left;
+        } else {
+          const leftEdge = Math.min(...pages.map((rect) => rect.left));
+          left = leftEdge - viewerRect.left - width;
+        }
+      } else if (side === "right") {
+        left = viewerRect.width - width;
+      }
+      left = Math.max(0, Math.min(viewerRect.width - width, left));
+    }
+    entry.grab.style.left = `${Math.round(left)}px`;
     entry.grab.style.width = `${width}px`;
+    entry.grab.dataset.side = side;
     entry.grabWidth = width;
   }
 
@@ -144,6 +181,8 @@ export function createPluginOverlayHost({
         width: Math.round(rect.width),
         height: Math.round(rect.height),
         grab: entry.grabWidth || 56,
+        // 滑块画在 iframe 里，必须知道宿主把捕获条挪到了哪里，否则视觉还在 viewer 左边
+        grabLeft: Math.round(parseFloat(entry.grab.style.left) || 0),
       }, "*");
     } catch { /* 忽略：下次 resize 再推 */ }
   }
@@ -167,7 +206,10 @@ export function createPluginOverlayHost({
     element.style.top = `${rect.top}px`;
     element.style.width = `${rect.width}px`;
     element.style.height = `${rect.height}px`;
-    for (const id of state.frames.keys()) pushHostContext(id);
+    for (const [id, entry] of state.frames) {
+      applyGrab(entry);
+      pushHostContext(id);
+    }
   }
 
   async function refresh() {
@@ -239,6 +281,8 @@ export function createPluginOverlayHost({
   function bind() {
     window.addEventListener("resize", sync);
     window.addEventListener("scroll", sync, true);
+    // 设置页改左/右后立即重排，不用重开阅读器
+    window.addEventListener(GRAB_SIDE_EVENT, sync);
     const reader = getReader();
     if (reader && typeof MutationObserver === "function") {
       observer = new MutationObserver(sync);
@@ -248,6 +292,14 @@ export function createPluginOverlayHost({
     if (viewer && typeof ResizeObserver === "function") {
       resizeObserver = new ResizeObserver(sync);
       resizeObserver.observe(viewer);
+    }
+    // 页面渲染完成 / 缩放改变 .page 尺寸时，纸边位置会变，浮标要跟着重算
+    if (viewer && typeof MutationObserver === "function") {
+      const pagesObserver = new MutationObserver(sync);
+      pagesObserver.observe(viewer, {
+        childList: true, subtree: true, attributes: true,
+        attributeFilter: ["style", "class", "hidden"],
+      });
     }
     // 主题切换时把新的主题推给插件页（插件页自己不会再读 Reader 的 data-theme）
     if (typeof MutationObserver === "function") {

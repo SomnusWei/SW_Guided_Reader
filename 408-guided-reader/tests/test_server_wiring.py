@@ -539,7 +539,7 @@ def test_provider_catalog_reports_configured_state(service, monkeypatch):
         for item in providers.values():
             assert set(item) == {
                 "name", "display_name", "endpoint", "default_model",
-                "credential_target", "configured",
+                "credential_target", "configured", "balance_supported",
             }
             assert item["credential_target"] == f"408-guided-reader-{item['name']}"
 

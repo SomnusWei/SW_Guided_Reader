@@ -1,6 +1,9 @@
 // Reader 设置：六个标签（通用 / 插件 / SKILL / AI / 快捷键 / 关于）。
 // 全部是本机设置，不上传任何东西。各段内容由其它模块提供（插件管理、技能管理、
 // AI 密钥、快捷键），这里只负责装标签、切面板、把打开时才需要的数据拉一遍。
+import { createAssistantLayoutSettings } from "/assistant-layout.js";
+import { createCardMapSettings } from "/cardmap-layout.js";
+
 const OCR_DISMISSED_KEY = "reader.ocr-banner.dismissed";
 
 const SYNC_MODES = Object.freeze([
@@ -15,8 +18,8 @@ const SYNC_TARGETS = Object.freeze([
 ]);
 
 const THEME_CHOICES = Object.freeze([
-  {value: "light", label: "浅色", hint: "原来的纸墨配色。"},
-  {value: "dark", label: "深色", hint: "夜间阅读，PDF 只压暗不反色。"},
+  {value: "light", label: "浅色", hint: "与 DailyRead 主页一致的蓝白界面。"},
+  {value: "dark", label: "深色", hint: "Obsidian 夜间配色，PDF 只压暗不反色。"},
   {value: "system", label: "跟随系统", hint: "系统切换到深色时自动跟着切。"},
 ]);
 
@@ -94,6 +97,8 @@ export function createSettingsUI({
   const body = dialog.querySelector(".settings-body");
   const tabStrip = dialog.querySelector(".settings-tabs");
   dialog.querySelector("#settings-close").addEventListener("click", () => dialog.close());
+  const assistantLayoutSection = createAssistantLayoutSettings();
+  const cardMapSection = createCardMapSettings();
 
   const panels = new Map();
   const tabs = [];
@@ -132,12 +137,16 @@ export function createSettingsUI({
       textbookSection?.refresh?.();
     }
     if (id === "shortcuts") shortcutsSection?.refresh?.();
-    if (id === "general") load();
+    if (id === "general") {
+      assistantLayoutSection.refresh();
+      cardMapSection.refresh();
+      load();
+    }
     if (id === "about") loadAbout();
   }
 
   // -- 通用：外观 ------------------------------------------------------------
-  const appearanceSection = section("外观", "深色只改界面配色；PDF 页面只压暗，不会反色。");
+  const appearanceSection = section("外观", "浅色对齐 DailyRead 主页，深色采用 Obsidian 夜间配色；PDF 页面只压暗，不会反色。");
   const themeGroup = document.createElement("fieldset");
   themeGroup.className = "settings-fieldset";
   themeGroup.innerHTML = "<legend>主题</legend>";
@@ -332,7 +341,8 @@ export function createSettingsUI({
   }
 
   addTab("general", "通用", (panel) => {
-    panel.append(appearanceSection, syncSection, storageSection);
+    panel.append(appearanceSection, assistantLayoutSection.element,
+      cardMapSection.element, syncSection, storageSection);
   });
   addTab("plugins", "插件", (panel) => {
     if (pluginsSection) panel.append(pluginsSection.element);

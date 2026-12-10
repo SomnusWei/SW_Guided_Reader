@@ -8,11 +8,16 @@ import { METRICS, estimateNodeSize, layoutTree } from "./layout.js";
 import {
   activeMention,
   insertRef,
+  parseWikiLinks,
   plainPreview,
   renderInline,
 } from "./inline-md.js";
 import { createHistory } from "./history.js";
 import { buildAnnotationTree } from "./outline-tree.js";
+import {
+  BOARD_SIDES, BOARD_PORT_R, boardBox, sidePoint, nearestSide, curvePath,
+  boardMoveChanges, snapBoardMove, groupBoxFromBoxes,
+} from "./board-geometry.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const SAVE_DELAY = 400;
@@ -25,13 +30,27 @@ const el = {
   graphSweep: document.getElementById("graph-sweep"),
   graphManage: document.getElementById("graph-manage"),
   graphExport: document.getElementById("graph-export"),
+  boardImageExport: document.getElementById("board-image-export"),
+  cardAnkiExport: document.getElementById("card-anki-export"),
+  ankiDialog: document.getElementById("anki-export-dialog"),
+  ankiForm: document.getElementById("anki-export-form"),
+  ankiSummary: document.getElementById("anki-export-summary"),
+  ankiDeck: document.getElementById("anki-deck-name"),
+  ankiCancel: document.getElementById("anki-export-cancel"),
   graphMeta: document.getElementById("graph-meta"),
   status: document.getElementById("status"),
   stage: document.getElementById("stage"),
   canvas: document.getElementById("canvas"),
   viewport: document.getElementById("viewport"),
+  boardGroups: document.getElementById("board-groups"),
   edges: document.getElementById("edges"),
   nodes: document.getElementById("nodes"),
+  boardOverlay: document.getElementById("board-overlay"),
+  boardGuides: document.getElementById("board-guides"),
+  boardSnapToggle: document.getElementById("board-snap-toggle"),
+  boardLayoutBtn: document.getElementById("board-layout-toggle"),
+  boardGroupBtn: document.getElementById("board-add-group"),
+  boardHint: document.getElementById("board-hint"),
   mention: document.getElementById("mention"),
   emptyHint: document.getElementById("empty-hint"),
   annoSearch: document.getElementById("anno-search"),
@@ -76,19 +95,40 @@ const state = {
   blockRenderer: undefined,  // undefined=未加载, false=不可用, function=可用
   dialogMode: "create",
   search: { query: "", hits: [], cursor: -1 },
+  cardBackShown: new Set(),
+  pendingCards: [],
+  // 白板：自由坐标存服务端，这里只缓存整图返回的连线与分组
+  layoutMode: "TREE",
+  edges: [],
+  groups: [],
+  selectedEdgeId: null,
+  selectedGroupId: null,
+  boardSelection: new Set(),
 };
 
 /* ---------------------------------------------------------------- 历史 */
 
 function captureFrame() {
-  return [...state.nodes.values()].map((node) => ({
-    id: node.id,
-    parent_id: node.parent_id,
-    order_index: node.order_index,
-    text: node.text,
-    collapsed: Boolean(node.collapsed),
-    color: node.color || null,
-  }));
+  return {
+    nodes: [...state.nodes.values()].map((node) => ({
+      id: node.id,
+      parent_id: node.parent_id,
+      order_index: node.order_index,
+      text: node.text,
+      collapsed: Boolean(node.collapsed),
+      color: node.color || null,
+      kind: node.kind || "NODE",
+      back: node.back || "",
+      tags: node.tags || "",
+      x: node.x ?? null,
+      y: node.y ?? null,
+      w: node.w ?? null,
+      h: node.h ?? null,
+      group_id: node.group_id ?? null,
+    })),
+    edges: state.edges.map((edge) => ({ ...edge })),
+    groups: state.groups.map((group) => ({ ...group })),
+  };
 }
 
 const history = createHistory({ snapshot: captureFrame, apply: restoreFrame });
@@ -101,9 +141,16 @@ function updateHistoryButtons() {
 async function restoreFrame(frame) {
   if (!state.graphId) return false;
   try {
+    // 旧快照是纯数组；新快照带 edges / groups，兼容两种形状
+    const snapshot = Array.isArray(frame) ? { nodes: frame } : (frame || {});
     const payload = await request(`/api/mindmaps/${state.graphId}/restore`, {
       method: "POST",
-      body: { nodes: frame, expected_rev: state.rev },
+      body: {
+        nodes: snapshot.nodes || [],
+        edges: snapshot.edges,
+        groups: snapshot.groups,
+        expected_rev: state.rev,
+      },
     });
     applyGraph(payload);
     return true;
@@ -172,11 +219,93 @@ function say(message, error = false) {
   if (message) say.timer = setTimeout(() => { el.status.textContent = ""; }, 4000);
 }
 
+/* ---------------------------------------------------------------- 卡片工具 */
+
+// 标签配色只取一个确定性色号，真正的颜色写在样式表里，别把主题色写死在 JS。
+function tagTone(tag) {
+  let hash = 0;
+  for (const char of String(tag || "")) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
+  return hash % 5;
+}
+
+// 卡片正文里的「出处：书名 · 第 N 页」是建卡时写进去的；批注弱引用能补页码。
+function cardSource(node) {
+  const text = String(node.text || "");
+  const match = text.match(/出处：([^\n]+?)\s*·\s*第\s*(\d+)\s*页/);
+  const ref = state.refs.find((item) => item.node_id === node.id
+    && item.anchor_state !== "MISSING");
+  const page = match ? Number(match[2]) - 1
+    : ref && Number.isFinite(Number(ref.page_index)) ? Number(ref.page_index) : NaN;
+  const label = match ? `出处：${match[1]} · 第 ${match[2]} 页`
+    : Number.isFinite(page) ? `出处：本书 · 第 ${page + 1} 页` : "";
+  return {
+    label,
+    page,
+    action: Number.isFinite(page) ? () => notify("reveal-page", { page, offset: 0 }) : null,
+  };
+}
+
+// 建卡时正文第一行是 > 摘录，后面是 @{批注id|…} 弱引用与出处行。
+// 出处单独有一条可点的来源条，正文里就别再重复一遍。
+function cardFaceText(node) {
+  return String(node.text || "").split("\n")
+    .filter((line) => !/^出处：/.test(line.trim()))
+    .join("\n").trim();
+}
+
+function cardFront(node) {
+  const quote = String(node.text || "").split("\n")
+    .filter((line) => line.startsWith("> "))
+    .map((line) => line.slice(2))
+    .join("\n")
+    .replace(/@\{[^}]*\|([^}]*)\}/g, "$1")
+    .replace(/[{}]/g, "")
+    .trim();
+  return quote || plainPreview(node.text).slice(0, 300);
+}
+
+// 只更新数据与画布，不重建详情面板：背面/标签是带防抖的输入框，
+// 一整次 renderAll 会把用户手里的光标和焦点冲掉。
+function applyGraphQuiet(payload) {
+  if (!payload?.graph) return;
+  state.nodes = new Map((payload.nodes || []).map((node) => [node.id, node]));
+  state.refs = payload.refs || [];
+  state.edges = payload.edges || [];
+  state.groups = payload.groups || [];
+  state.rev = payload.graph.rev;
+  renderCanvas();
+  renderMeta();
+}
+
+async function saveCardField(nodeId, body) {
+  try {
+    const payload = await request(`/api/mindmaps/${state.graphId}/nodes/${nodeId}`, {
+      method: "PATCH", body: { ...body, expected_rev: state.rev },
+    });
+    applyGraphQuiet(payload);
+    return payload;
+  } catch (error) {
+    say(error.message, true);
+    return null;
+  }
+}
+
 window.addEventListener("message", (event) => {
   const data = event.data;
   if (!data) return;
   if (data.type === "lt-plugin-context") {
     onContext(data);
+    return;
+  }
+  if (data.type === "lt-cardmap-add") {
+    // lt-cardmap-ready 早于宿主的 lt-plugin-context：书还没就绪时先攒着，
+    // 直接丢掉会让用户第一次「加入卡片导图」静默失败。
+    if (!state.revisionId) {
+      state.pendingCards.push(data);
+      if (state.pendingCards.length > 20) state.pendingCards.shift();
+    } else {
+      void addCardFromSelection(data);
+    }
     return;
   }
   if (data.type !== "lt-plugin-response") return;
@@ -211,6 +340,9 @@ async function onContext(context) {
     say("");
     await Promise.all([loadGraphs(), loadAnnotations()]);
   }
+  if (!state.revisionId || !state.pendingCards.length) return;
+  const queued = state.pendingCards.splice(0);
+  for (const item of queued) await addCardFromSelection(item);
 }
 
 /* ---------------------------------------------------------------- 数据 */
@@ -254,6 +386,9 @@ function applyGraph(payload) {
   if (!payload?.graph) return;
   state.nodes = new Map((payload.nodes || []).map((node) => [node.id, node]));
   state.refs = payload.refs || [];
+  state.edges = payload.edges || [];
+  state.groups = payload.groups || [];
+  state.layoutMode = payload.graph.layout_mode || "TREE";
   state.rev = payload.graph.rev;
   const active = state.selectedId && state.nodes.has(state.selectedId);
   if (!active) state.selectedId = null;
@@ -308,6 +443,7 @@ async function loadAnnotations() {
 
 function renderAll() {
   renderGraphSelect();
+  syncBoardUI();
   renderCanvas();
   renderAnnotations();
   renderDetail();
@@ -323,9 +459,11 @@ function renderMeta() {
   const missing = state.refs.filter((ref) => ref.anchor_state === "MISSING").length;
   const parts = [
     graph.scope === "CHAPTER" ? "章节总结" : "全书总结",
+    isBoard() ? "白板" : "树状",
     `${state.nodes.size} 个节点`,
     `${state.refs.length} 条引用`,
   ];
+  if (isBoard()) parts.push(`${state.edges.length} 条连线`, `${state.groups.length} 个分组`);
   if (missing) parts.push(`${missing} 条原文已失效`);
   el.graphMeta.textContent = parts.join(" · ");
 }
@@ -355,6 +493,9 @@ function renderGraphSelect() {
 }
 
 function renderCanvas() {
+  if (state.layoutMode === "CANVAS") { renderBoard(); return; }
+  el.boardGroups.replaceChildren();
+  el.boardOverlay.replaceChildren();
   el.edges.replaceChildren();
   el.nodes.replaceChildren();
   const nodes = [...state.nodes.values()];
@@ -398,13 +539,69 @@ function renderCanvas() {
     foreign.setAttribute("width", String(box.w));
     foreign.setAttribute("height", String(box.h));
     const body = document.createElement("div");
-    body.className = "mm-node-body";
+    const isCard = node.kind === "CARD";
+    body.className = "mm-node-body" + (isCard ? " is-card" : "");
     body.dataset.nodeId = node.id;
     if (node.color) body.style.borderColor = node.color;
-    body.append(renderInline(node.text, {
+    const inlineOptions = {
       onRef: (annotationId) => revealAnnotation(annotationId, missing),
+      onWiki: (title) => focusNodeByTitle(title),
       empty: "（空节点，双击输入）",
-    }));
+    };
+    if (isCard) {
+      const flipped = state.cardBackShown.has(node.id);
+      const flip = document.createElement("button");
+      flip.type = "button";
+      flip.className = "mm-card-flip";
+      flip.textContent = flipped ? "正面" : "背面";
+      flip.title = "切换卡片正反面";
+      flip.addEventListener("click", (event) => {
+        event.stopPropagation();
+        if (flipped) state.cardBackShown.delete(node.id);
+        else state.cardBackShown.add(node.id);
+        renderAll();
+      });
+      body.append(flip);
+      body.append(flipped
+        ? renderInline(node.back || "（背面还没写内容）", inlineOptions)
+        : renderInline(cardFaceText(node), inlineOptions));
+      if (!flipped) {
+        const source = cardSource(node);
+        if (source.label) {
+          const row = document.createElement("div");
+          row.className = "mm-card-source";
+          const label = document.createElement("span");
+          label.textContent = source.label;
+          row.append(label);
+          if (source.action) {
+            const jump = document.createElement("button");
+            jump.type = "button";
+            jump.className = "mm-card-jump";
+            jump.textContent = "↗ 回原文";
+            jump.title = "跳回 PDF 对应页（导图面板不会关）";
+            jump.addEventListener("click", (event) => {
+              event.stopPropagation();
+              source.action();
+            });
+            row.append(jump);
+          }
+          body.append(row);
+        }
+        if (node.tags) {
+          const tags = document.createElement("div");
+          tags.className = "mm-card-tags";
+          for (const tag of node.tags.split(",").filter(Boolean)) {
+            const chip = document.createElement("span");
+            chip.className = `mm-card-tag tone-${tagTone(tag)}`;
+            chip.textContent = tag.trim();
+            tags.append(chip);
+          }
+          body.append(tags);
+        }
+      }
+    } else {
+      body.append(renderInline(node.text, inlineOptions));
+    }
     foreign.append(body);
     group.append(foreign);
 
@@ -435,6 +632,7 @@ function renderCanvas() {
 function applyView() {
   const { x, y, scale } = state.view;
   el.viewport.setAttribute("transform", `translate(${x},${y}) scale(${scale})`);
+  if (state.layoutMode === "CANVAS") syncDots();
 }
 
 /* ---------------------------------------------------------------- 搜索 */
@@ -514,6 +712,43 @@ function centerOn(nodeId) {
   applyView();
 }
 
+/** 卡片标题取正文首行：[[标题]] 就按这个文本匹配，不做自动重命名同步。 */
+function nodeTitle(node) {
+  const first = String(node?.text || "").split("\n").find((line) => line.trim());
+  return (first || "未命名卡片")
+    .replace(/^#{1,6}\s*/, "")
+    .replace(/[*_`~]/g, "")
+    .trim()
+    .slice(0, 60);
+}
+
+function focusNodeById(id) {
+  if (!state.nodes.has(id)) return;
+  state.selectedId = id;
+  state.boardSelection = new Set([id]);
+  if (isBoard()) {
+    centerOn(id);
+    renderAll();
+  } else {
+    renderAll();
+    el.nodes.querySelector(`[data-node-id="${id}"]`)
+      ?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+  renderDetail();
+}
+
+function focusNodeByTitle(title) {
+  const key = String(title || "").trim().toLowerCase();
+  if (!key) return;
+  const found = [...state.nodes.values()].find((node) =>
+    nodeTitle(node).toLowerCase() === key);
+  if (!found) {
+    say(`没有找到卡片「${title}」`, true);
+    return;
+  }
+  focusNodeById(found.id);
+}
+
 /* ---------------------------------------------------------------- 渲染：批注池 */
 
 function renderAnnotations() {
@@ -584,7 +819,7 @@ async function renderDetail() {
 
   const body = document.createElement("div");
   body.className = "mm-detail-body";
-  await fillBlock(body, node.text);
+  await fillBlock(body, node.kind === "CARD" ? cardFaceText(node) : node.text);
   el.detail.append(body);
 
   const actions = document.createElement("div");
@@ -607,7 +842,108 @@ async function renderDetail() {
     swatch.addEventListener("click", () => setColor(node, color));
     actions.append(swatch);
   }
+  if (node.group_id) {
+    actions.append(actionButton("移出分组", () => {
+      void saveBoardChanges({ nodes: [{ id: node.id, group_id: null }] });
+    }));
+  }
   el.detail.append(actions);
+
+  if (node.kind === "CARD") {
+    const source = cardSource(node);
+    if (source.label) {
+      const sourceRow = document.createElement("div");
+      sourceRow.className = "mm-card-source is-detail";
+      const sourceLabel = document.createElement("span");
+      sourceLabel.textContent = source.label;
+      sourceRow.append(sourceLabel);
+      if (source.action) {
+        const jump = document.createElement("button");
+        jump.type = "button";
+        jump.className = "mm-card-jump";
+        jump.textContent = "↗ 回原文";
+        jump.addEventListener("click", source.action);
+        sourceRow.append(jump);
+      }
+      el.detail.append(sourceRow);
+    }
+
+    const backHeading = document.createElement("h3");
+    backHeading.textContent = "卡片背面（自己的理解）";
+    el.detail.append(backHeading);
+    const backInput = document.createElement("textarea");
+    backInput.className = "mm-card-input";
+    backInput.value = node.back || "";
+    backInput.placeholder = "写下你对这段原文的理解…";
+    let backTimer = null;
+    backInput.addEventListener("input", () => {
+      clearTimeout(backTimer);
+      backTimer = setTimeout(() => {
+        void saveCardField(node.id, { back: backInput.value });
+      }, SAVE_DELAY);
+    });
+    el.detail.append(backInput);
+
+    const tagHeading = document.createElement("h3");
+    tagHeading.textContent = "标签";
+    el.detail.append(tagHeading);
+    const tagInput = document.createElement("input");
+    tagInput.type = "text";
+    tagInput.className = "mm-card-input mm-card-tag-input";
+    tagInput.value = node.tags || "";
+    tagInput.placeholder = "用逗号分隔，例如：重点,经络";
+    let tagTimer = null;
+    tagInput.addEventListener("input", () => {
+      clearTimeout(tagTimer);
+      tagTimer = setTimeout(() => {
+        void saveCardField(node.id, { tags: tagInput.value });
+      }, SAVE_DELAY);
+    });
+    el.detail.append(tagInput);
+
+    // 常用标签一键加/去：写回后端后只重绘画布，输入框焦点不丢。
+    const presets = document.createElement("div");
+    presets.className = "mm-tag-presets";
+    for (const name of ["重点", "疑问", "待查", "已掌握"]) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = `mm-card-tag tone-${tagTone(name)}`;
+      chip.textContent = name;
+      chip.title = "点击添加或移除这个标签";
+      chip.addEventListener("click", async () => {
+        const current = tagInput.value.split(/[,，;；]/)
+          .map((item) => item.trim()).filter(Boolean);
+        const at = current.indexOf(name);
+        if (at >= 0) current.splice(at, 1);
+        else current.push(name);
+        tagInput.value = current.join(", ");
+        await saveCardField(node.id, { tags: tagInput.value });
+        say("标签已更新");
+      });
+      presets.append(chip);
+    }
+    el.detail.append(presets);
+  }
+
+  // 反向链接：扫描全图的 [[标题]]，只按标题文本匹配，不同名卡片不会串。
+  const title = nodeTitle(node);
+  const backlinks = [...state.nodes.values()].filter((other) => {
+    if (other.id === node.id) return false;
+    const texts = [other.text || "", other.back || ""];
+    return texts.some((text) => parseWikiLinks(text)
+      .some((link) => link.label.toLowerCase() === title.toLowerCase()));
+  });
+  if (backlinks.length) {
+    const heading = document.createElement("h3");
+    heading.textContent = "被这些卡片引用";
+    el.detail.append(heading);
+    const list = document.createElement("div");
+    list.className = "mm-backlinks";
+    for (const other of backlinks) {
+      list.append(actionButton(nodeTitle(other), () => focusNodeById(other.id)));
+    }
+    el.detail.append(list);
+  }
 
   const refHeading = document.createElement("h3");
   refHeading.textContent = "关联批注";
@@ -652,10 +988,23 @@ async function blockRenderer() {
     ]);
     const marked = markedModule.marked || markedModule.default;
     const purifier = purifyModule.default(window);
-    state.blockRenderer = (text) => purifier.sanitize(marked.parse(text), {
-      FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "img", "a"],
-      FORBID_ATTR: ["href", "src", "srcset", "style"],
-    });
+    state.blockRenderer = (text) => {
+      const holder = document.createElement("div");
+      holder.innerHTML = purifier.sanitize(marked.parse(text), {
+        FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "a"],
+        FORBID_ATTR: ["style", "srcset", "onerror", "onload"],
+        ADD_ATTR: ["src", "alt", "title"],
+      });
+      // 图片只认插件自己上传的同源链接，杜绝外链追踪与 javascript: 协议。
+      for (const image of holder.querySelectorAll("img")) {
+        let url = null;
+        try { url = new URL(image.getAttribute("src") || "", location.href); } catch { /* 丢掉 */ }
+        if (!url || url.origin !== location.origin
+            || !url.pathname.startsWith("/api/mindmaps/images/")) image.remove();
+        else image.setAttribute("src", url.pathname + url.search);
+      }
+      return holder.innerHTML;
+    };
   } catch {
     state.blockRenderer = false;
   }
@@ -676,7 +1025,9 @@ async function fillBlock(container, text) {
     container.innerHTML = render(source);
     return;
   }
-  container.append(renderInline(source, { empty: "（空节点）" }));
+  container.append(renderInline(source, {
+    onWiki: (title) => focusNodeByTitle(title), empty: "（空节点）",
+  }));
 }
 
 /* ---------------------------------------------------------------- 图操作 */
@@ -851,6 +1202,119 @@ async function exportGraph() {
   }
 }
 
+async function exportBoardImage() {
+  const graph = currentGraph();
+  if (!graph || state.layoutMode !== "CANVAS") {
+    say("先切到白板再导出图片。", true);
+    return;
+  }
+  const boxes = [...state.nodes.values()].map((node) => boardBox(node));
+  if (!boxes.length) {
+    say("白板还是空的，没有可导出的内容。", true);
+    return;
+  }
+  const xs = boxes.flatMap((box) => [box.x, box.x + box.w]);
+  const ys = boxes.flatMap((box) => [box.y, box.y + box.h]);
+  for (const group of state.groups) {
+    xs.push(group.x, group.x + group.w);
+    ys.push(group.y, group.y + group.h);
+  }
+  for (const edge of state.edges) {
+    const a = state.nodes.get(edge.from_id);
+    const b = state.nodes.get(edge.to_id);
+    if (!a || !b) continue;
+    const pa = sidePoint(boardBox(a), edge.from_side);
+    const pb = sidePoint(boardBox(b), edge.to_side);
+    xs.push(pa.x, pb.x); ys.push(pa.y, pb.y);
+  }
+  const padding = 24;
+  const minX = Math.min(...xs) - padding;
+  const minY = Math.min(...ys) - padding;
+  const width = Math.max(1, Math.ceil(Math.max(...xs) + padding - minX));
+  const height = Math.max(1, Math.ceil(Math.max(...ys) + padding - minY));
+
+  const clone = el.canvas.cloneNode(true);
+  clone.setAttribute("xmlns", SVG_NS);
+  clone.setAttribute("xmlns:xlink", "http://www.w3.org/1999/xlink");
+  const rootStyle = getComputedStyle(document.documentElement);
+  const tokens = ["--bg", "--panel", "--line", "--ink", "--muted", "--accent",
+    "--accent-soft", "--node", "--node-border", "--edge", "--chip", "--danger",
+    "--ui-surface", "--ui-bg", "--ui-text", "--ui-border", "--ui-primary"];
+  const declarations = tokens
+    .map((name) => `${name}:${rootStyle.getPropertyValue(name).trim()}`).join(";");
+  const style = document.createElementNS(SVG_NS, "style");
+  style.textContent = `:root{${declarations}}\n`
+    + [...document.querySelectorAll("style")].map((item) => item.textContent).join("\n");
+  clone.insertBefore(style, clone.firstChild);
+  // SVG 转成 <img> 后再画进 canvas 时，外链资源会污染画布、toBlob 直接报错。
+  // 把已加载的同源图片转成 data URL 内联；没加载好的宁可丢掉，也不能让导出失败。
+  const inlined = await Promise.all([...el.canvas.querySelectorAll("img")].map(async (image) => {
+    try {
+      if (!image.complete || !image.naturalWidth) return null;
+      const holder = document.createElement("canvas");
+      holder.width = image.naturalWidth;
+      holder.height = image.naturalHeight;
+      holder.getContext("2d").drawImage(image, 0, 0);
+      return holder.toDataURL("image/png");
+    } catch { return null; }
+  }));
+  [...clone.querySelectorAll("img")].forEach((image, index) => {
+    if (inlined[index]) image.setAttribute("src", inlined[index]);
+    else image.remove();
+  });
+  const background = document.createElementNS(SVG_NS, "rect");
+  background.setAttribute("x", String(minX));
+  background.setAttribute("y", String(minY));
+  background.setAttribute("width", String(width));
+  background.setAttribute("height", String(height));
+  background.setAttribute("fill", "var(--bg)");
+  clone.insertBefore(background, clone.querySelector("#viewport") || null);
+  clone.setAttribute("viewBox", `${minX} ${minY} ${width} ${height}`);
+  clone.setAttribute("width", String(width));
+  clone.setAttribute("height", String(height));
+
+  say("正在生成图片…");
+  const source = new XMLSerializer().serializeToString(clone);
+  // Chromium 下用 blob: URL 加载含 foreignObject 的 SVG，drawImage 会污染画布、toBlob 直接报错；
+  // 换 data: URL 加载同一份 SVG 则不会。base64 比 encodeURIComponent 更省，中文也不会膨胀。
+  const url = await new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.readAsDataURL(new Blob([source], { type: "image/svg+xml;charset=utf-8" }));
+  });
+  const image = new Image();
+  image.onload = () => {
+    const canvas = document.createElement("canvas");
+    const scale = 2;
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    const context = canvas.getContext("2d");
+    context.scale(scale, scale);
+    context.drawImage(image, 0, 0);
+    canvas.toBlob(async (blob) => {
+      if (!blob) { say("图片生成失败，请重试。", true); return; }
+      const dataUrl = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.readAsDataURL(blob);
+      });
+      try {
+        const result = await request(`/api/mindmaps/${graph.id}/export-image`, {
+          method: "POST", timeout: 0,
+          body: { data: dataUrl, filename: `${graph.title || "白板"}.png` },
+        });
+        say(result?.saved ? `已导出：${result.path}` : "已取消导出。");
+      } catch (error) {
+        say(error.message, true);
+      }
+    }, "image/png");
+  };
+  image.onerror = () => {
+    say("图片生成失败，请重试。", true);
+  };
+  image.src = url;
+}
+
 async function createNode({ parentId = null, siblingOf = null, text = "" } = {}) {
   if (!state.graphId) {
     say("先新建一张导图。", true);
@@ -869,6 +1333,8 @@ async function createNode({ parentId = null, siblingOf = null, text = "" } = {})
       parent_id: parent,
       after_id: after,
       text,
+      // 白板下新节点不能没有坐标，否则会全叠在原点
+      ...(isBoard() ? boardPlacement() : {}),
     },
   });
   if (!payload) return null;
@@ -904,13 +1370,37 @@ async function setColor(node, color) {
   });
 }
 
-async function moveNode(nodeId, parentId) {
-  if (nodeId === parentId) return;
+// 拖到目标节点上：中间=挂成子节点，上/下 30%=插到它前面/后面当兄弟。
+// 服务端 PATCH 支持 parent_id + after_id，所以排序也是一次请求就能落库。
+async function moveNode(nodeId, drop) {
+  const target = state.nodes.get(drop.targetId);
+  const node = state.nodes.get(nodeId);
+  if (!target || !node || nodeId === target.id) return;
+  let cursor = target;
+  while (cursor) {
+    if (cursor.id === nodeId) {
+      say("不能移到自己的子树里。", true);
+      return;
+    }
+    cursor = state.nodes.get(cursor.parent_id);
+  }
+  const body = { parent_id: target.parent_id ?? null };
+  if (drop.kind === "child") {
+    body.parent_id = target.id;
+  } else {
+    const siblings = [...state.nodes.values()]
+      .filter((item) => (item.parent_id ?? null) === (target.parent_id ?? null)
+        && item.id !== nodeId)
+      .sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0));
+    const at = siblings.findIndex((item) => item.id === target.id);
+    // after_id:"" 是服务端的「插到最前面」，其余按目标或前一个兄弟定位。
+    body.after_id = drop.kind === "after" ? target.id
+      : at > 0 ? siblings[at - 1].id : "";
+  }
   const payload = await write(`/api/mindmaps/${state.graphId}/nodes/${nodeId}`, {
-    method: "PATCH",
-    body: { parent_id: parentId },
+    method: "PATCH", body,
   });
-  if (payload) say("已移动分支");
+  if (payload) say(drop.kind === "child" ? "已挂到该节点下" : "已调整顺序");
 }
 
 async function insertAnnotation(annotation) {
@@ -929,6 +1419,59 @@ async function insertAnnotation(annotation) {
   renderAll();
 }
 
+// 一键成卡始终落到本书专属的「卡片导图」里，不污染用户已有的批注全景图。
+async function ensureCardGraph() {
+  await loadGraphs();
+  const wanted = state.graphs.find((item) => item.title === "卡片导图");
+  if (!wanted) {
+    await request("/api/mindmaps", {
+      method: "POST",
+      body: {
+        scope: "BOOK", title: "卡片导图", layout_mode: "CANVAS",
+        book_source_revision_id: state.revisionId,
+      },
+    });
+    await loadGraphs();
+  }
+  const target = state.graphs.find((item) => item.title === "卡片导图");
+  if (target && target.id !== state.graphId) await openGraph(target.id);
+}
+
+// 宿主（Reader）把选区推过来：先已落一条高亮批注，这里只负责建卡片节点。
+// 节点正文用 > 摘录 + @{批注id|…}，出处与回跳都复用既有弱引用体系。
+async function addCardFromSelection(data) {
+  const quote = String(data.quote || "").replace(/\s+/g, " ").trim();
+  if (!quote) { say("没有可加入的文字。", true); return; }
+  if (!state.revisionId) { say("请先在书库里打开一本书。", true); return; }
+  try {
+    await ensureCardGraph();
+    if (!state.graphId) { say("导图还没准备好，请再试一次。", true); return; }
+    const annotationId = String(data.annotation?.id || "");
+    const label = quote.slice(0, 40).replace(/[}\r\n]/g, " ");
+    const ref = annotationId ? `\n@{${annotationId}|「${label}」}` : "";
+    const page = Number(data.page);
+    const source = Number.isFinite(page)
+      ? `\n\n出处：${data.bookTitle || "本书"} · 第 ${page + 1} 页` : "";
+    const payload = await write(`/api/mindmaps/${state.graphId}/nodes`, {
+      method: "POST",
+      body: {
+        kind: "CARD",
+        text: `> ${quote}${ref}${source}`,
+        back: "",
+        tags: "",
+        // 一键成卡默认摊在根层，别串成一条越来越深的链；要归类再拖到分支下面。
+        parent_id: null,
+        ...(isBoard() ? boardPlacement() : {}),
+      },
+    });
+    state.selectedId = payload?.node_id || state.selectedId;
+    renderAll();
+    say("已加入卡片导图");
+  } catch (error) {
+    say(error.message, true);
+  }
+}
+
 function revealAnnotation(annotationId, missing = new Set()) {
   if (missing.has(annotationId)) {
     say("这条批注已删除，引用内容仍在节点里。", true);
@@ -943,6 +1486,84 @@ function revealAnnotation(annotationId, missing = new Set()) {
   notify("reveal-page", { page, offset: 0 });
 }
 
+/* ---------------------------------------------------------------- Anki 批量导出 */
+
+const ANKI_DECK_KEY = "mm-anki-deck";
+const CARD_MARK = /cardmap:([0-9a-f-]+)/;
+
+function cardNodes() {
+  return [...state.nodes.values()].filter((node) => node.kind === "CARD");
+}
+
+// 摘录卡的正面是原文，背面（自己的理解）做成一个 c1 填空：
+// 在 Anki 里就是「看到原文 → 回忆自己的理解 → 翻开对答案」。
+function buildAnkiCard(node, deck) {
+  const front = cardFront(node).slice(0, 2000);
+  const understanding = String(node.back || "")
+    .replace(/[{}]/g, "").replace(/::/g, "：").trim().slice(0, 2000);
+  const text = understanding
+    ? `${front}\n\n{{c1::${understanding}::我的理解}}`
+    : `{{c1::${front || "（空卡片）"}}}`;
+  const source = cardSource(node);
+  const extra = [
+    source.label,
+    node.tags ? `标签：${node.tags}` : "",
+    `cardmap:${node.id}`,
+  ].filter(Boolean).join("\n");
+  const tags = ["卡片导图", ...String(node.tags || "").split(",")
+    .map((item) => item.trim().replace(/\s+/g, "_")).filter(Boolean)].join(" ");
+  return {
+    text,
+    extra,
+    tags,
+    deck_name: deck,
+    book_source_revision_id: state.revisionId,
+  };
+}
+
+async function exportCardsToAnki(deckInput) {
+  const cards = cardNodes();
+  if (!cards.length) { say("这张图里还没有卡片。", true); return; }
+  if (!state.revisionId) { say("请先在书库里打开一本书。", true); return; }
+  const deck = deckInput.trim()
+    || state.context?.selection?.bookTitle || "卡片导图";
+  say("正在准备 Anki 卡片…");
+  try {
+    // 同一节点重复导出时更新原卡，不新建：extra 里的 cardmap:<nodeId> 是幂等标记。
+    const existing = await request(
+      `/api/anki/cards?revision_id=${encodeURIComponent(state.revisionId)}`,
+    );
+    const byNode = new Map();
+    for (const item of existing?.cards || []) {
+      const mark = String(item.extra || "").match(CARD_MARK);
+      if (mark) byNode.set(mark[1], item.id);
+    }
+    const ids = [];
+    for (const node of cards) {
+      const body = buildAnkiCard(node, deck);
+      const known = byNode.get(node.id);
+      if (known) {
+        await request(`/api/anki/cards/${known}`, { method: "PATCH", body });
+        ids.push(known);
+      } else {
+        const created = await request("/api/anki/cards", { method: "POST", body });
+        if (created?.card?.id) ids.push(created.card.id);
+      }
+    }
+    if (!ids.length) { say("卡片生成失败，请重试。", true); return; }
+    const filename = `${deck.replace(/::+/g, "_")
+      .replace(/[\\/:*?"<>|]/g, " ").trim() || "cardmap"}.apkg`;
+    const result = await request("/api/anki/export", {
+      method: "POST", body: { card_ids: ids, deck_name: deck, filename }, timeout: 0,
+    });
+    if (result?.saved) say(`已保存 ${ids.length} 张卡片：${result.path}`);
+    else if (result?.cancelled) say("");
+    else say("导出结果未知，请重试。", true);
+  } catch (error) {
+    say(error.message, true);
+  }
+}
+
 /* ---------------------------------------------------------------- 编辑 */
 
 function startEdit(nodeId) {
@@ -952,29 +1573,116 @@ function startEdit(nodeId) {
   commitEdit();
   state.selectedId = nodeId;
   const rect = el.stage.getBoundingClientRect();
+  const editorLeft = state.view.x + box.x * state.view.scale;
+  const editorTop = state.view.y + box.y * state.view.scale;
+  const editorWidth = Math.max(260, box.w * state.view.scale);
   const editor = document.createElement("textarea");
   editor.className = "mm-editor";
   editor.value = node.text;
   editor.spellcheck = false;
-  editor.style.left = `${state.view.x + box.x * state.view.scale}px`;
-  editor.style.top = `${state.view.y + box.y * state.view.scale}px`;
-  editor.style.width = `${Math.max(220, box.w * state.view.scale)}px`;
+  editor.style.left = `${editorLeft}px`;
+  editor.style.top = `${editorTop}px`;
+  editor.style.width = `${editorWidth}px`;
   editor.style.minHeight = `${box.h * state.view.scale}px`;
-  el.stage.append(editor);
-  state.editing = { nodeId, editor, original: node.text, mention: null };
+
+  // Markdown 即时预览 + 图片插入：按钮、粘贴、拖入都能把图片存进本机书库。
+  const preview = document.createElement("div");
+  preview.className = "mm-edit-preview";
+  preview.style.left = `${editorLeft + editorWidth + 10}px`;
+  preview.style.top = `${editorTop}px`;
+  const tools = document.createElement("div");
+  tools.className = "mm-edit-tools";
+  tools.style.left = `${editorLeft}px`;
+  tools.style.top = `${editorTop - 32}px`;
+  const imageBtn = document.createElement("button");
+  imageBtn.type = "button";
+  imageBtn.textContent = "🖼 插入图片";
+  imageBtn.title = "也可以直接粘贴或拖入图片";
+  imageBtn.addEventListener("mousedown", (event) => event.preventDefault());
+  const fileInput = document.createElement("input");
+  fileInput.type = "file";
+  fileInput.accept = "image/*";
+  fileInput.hidden = true;
+  tools.append(imageBtn, fileInput);
+  el.stage.append(tools, preview, editor);
+
+  const editing = {
+    nodeId, editor, preview, tools, fileInput,
+    original: node.text, mention: null, previewTimer: null,
+  };
+  state.editing = editing;
+  const refreshPreview = () => {
+    clearTimeout(editing.previewTimer);
+    editing.previewTimer = setTimeout(() => {
+      preview.replaceChildren();
+      void fillBlock(preview, editor.value);
+    }, 200);
+  };
+  const uploadImage = async (file) => {
+    if (!file || !file.type.startsWith("image/")) return;
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+    const result = await request(`/api/mindmaps/${state.graphId}/images`, {
+      method: "POST",
+      body: { data: dataUrl, name: file.name || "image.png" },
+    });
+    if (!result?.url) { say("图片上传失败", true); return; }
+    const markdown = `![](${result.url})`;
+    const start = editor.selectionStart;
+    const end = editor.selectionEnd;
+    editor.value = editor.value.slice(0, start) + markdown + editor.value.slice(end);
+    editor.setSelectionRange(start + markdown.length, start + markdown.length);
+    autoGrow(editor);
+    refreshPreview();
+  };
+  imageBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    fileInput.click();
+  });
+  fileInput.addEventListener("change", () => {
+    void uploadImage(fileInput.files?.[0]);
+    fileInput.value = "";
+  });
+  editor.addEventListener("paste", (event) => {
+    const file = [...(event.clipboardData?.files || [])]
+      .find((item) => item.type.startsWith("image/"));
+    if (!file) return;
+    event.preventDefault();
+    void uploadImage(file);
+  });
+  editor.addEventListener("dragover", (event) => {
+    if ([...(event.dataTransfer?.types || [])].includes("Files")) event.preventDefault();
+  });
+  editor.addEventListener("drop", (event) => {
+    const file = [...(event.dataTransfer?.files || [])]
+      .find((item) => item.type.startsWith("image/"));
+    if (!file) return;
+    event.preventDefault();
+    void uploadImage(file);
+  });
+
+  // 双击派发完可能还有一次焦点回落；等一帧再允许 blur 提交，避免刚打开就关掉。
+  let focusReady = false;
+  setTimeout(() => { focusReady = true; editor.focus(); }, 0);
   editor.focus();
   editor.setSelectionRange(editor.value.length, editor.value.length);
   autoGrow(editor);
+  refreshPreview();
 
   editor.addEventListener("input", () => {
     autoGrow(editor);
     updateMention();
+    refreshPreview();
   });
   editor.addEventListener("click", updateMention);
   editor.addEventListener("keydown", onEditorKey);
   editor.addEventListener("blur", () => {
     setTimeout(() => {
-      if (state.editing?.editor === editor) commitEdit();
+      if (focusReady && state.editing?.editor === editor) commitEdit();
     }, 0);
   });
   renderCanvas();
@@ -1018,7 +1726,11 @@ function cancelEdit() {
   if (!editing) return;
   state.editing = null;
   hideMention();
+  clearTimeout(editing.previewTimer);
   editing.editor.remove();
+  editing.preview?.remove();
+  editing.tools?.remove();
+  editing.fileInput?.remove();
   renderCanvas();
   renderDetail();
 }
@@ -1028,8 +1740,12 @@ async function commitEdit() {
   if (!editing) return;
   state.editing = null;
   hideMention();
+  clearTimeout(editing.previewTimer);
   const value = editing.editor.value;
   editing.editor.remove();
+  editing.preview?.remove();
+  editing.tools?.remove();
+  editing.fileInput?.remove();
   if (value === editing.original) {
     renderCanvas();
     renderDetail();
@@ -1155,6 +1871,34 @@ el.graphManage.addEventListener("click", () => openGraphDialog("edit"));
 el.graphSweep.addEventListener("click", () => { sweepAnnotations(); });
 
 el.graphExport.addEventListener("click", () => { exportGraph(); });
+el.boardImageExport.addEventListener("click", () => { void exportBoardImage(); });
+
+el.boardLayoutBtn.addEventListener("click", () => {
+  void switchLayout(state.layoutMode === "CANVAS" ? "TREE" : "CANVAS");
+});
+
+el.boardGroupBtn.addEventListener("click", () => { void createBoardGroup(); });
+
+el.cardAnkiExport.addEventListener("click", () => {
+  const cards = cardNodes();
+  if (!cards.length) { say("这张图里还没有卡片。", true); return; }
+  const withBack = cards.filter((node) => String(node.back || "").trim()).length;
+  el.ankiSummary.textContent = `本图共 ${cards.length} 张卡片，其中 ${withBack} 张已写背面。`;
+  try { el.ankiDeck.value = localStorage.getItem(ANKI_DECK_KEY) || ""; }
+  catch { el.ankiDeck.value = ""; }
+  if (typeof el.ankiDialog.showModal === "function") el.ankiDialog.showModal();
+  else el.ankiDialog.setAttribute("open", "");
+});
+
+el.ankiCancel.addEventListener("click", () => el.ankiDialog.close());
+
+el.ankiForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const deck = el.ankiDeck.value.trim();
+  try { localStorage.setItem(ANKI_DECK_KEY, deck); } catch { /* 隐私模式忽略 */ }
+  el.ankiDialog.close();
+  void exportCardsToAnki(deck);
+});
 
 el.dialogDelete.addEventListener("click", () => { deleteCurrentGraph(); });
 
@@ -1209,9 +1953,10 @@ el.annoSearch.addEventListener("input", () => {
 
 el.canvas.addEventListener("pointerdown", (event) => {
   if (event.button !== 0) return;
-  // 引用 chip 自己处理点击：这里如果重建画布，原先的 chip 会被移除，
+  if (state.layoutMode === "CANVAS") { boardPointerDown(event); return; }
+  // 引用 chip 与卡片按钮自己处理点击：这里如果重建画布，原先的按钮会被移除，
   // 浏览器就不会再派发 click 给它（"点了没反应"就是这么来的）。
-  if (event.target.closest?.(".mm-ref")) return;
+  if (event.target.closest?.(".mm-ref, .mm-card-flip, .mm-card-jump")) return;
   const target = event.target.closest?.("[data-node-id]");
   if (!target) {
     state.selectedId = null;
@@ -1229,6 +1974,7 @@ el.canvas.addEventListener("pointerdown", (event) => {
 });
 
 el.canvas.addEventListener("dblclick", (event) => {
+  if (state.layoutMode === "CANVAS") { void boardDblClick(event); return; }
   const target = event.target.closest?.("[data-node-id]");
   if (target) {
     event.preventDefault();
@@ -1273,17 +2019,35 @@ function startPan(event) {
 function startDragNode(event, nodeId) {
   const start = { x: event.clientX, y: event.clientY };
   let dragged = false;
+  let hint = null;
+  const clearHint = () => {
+    if (!hint) return;
+    hint.body.classList.remove("is-drop-before", "is-drop-after", "is-drop-child");
+    hint = null;
+  };
+  const probe = (clientX, clientY) => {
+    const group = document.elementFromPoint(clientX, clientY)?.closest?.("g.mm-node");
+    const body = group?.querySelector(".mm-node-body");
+    const targetId = body?.dataset.nodeId;
+    if (!body || !targetId || targetId === nodeId) return null;
+    const rect = body.getBoundingClientRect();
+    const ratio = (clientY - rect.top) / Math.max(1, rect.height);
+    const kind = ratio < 0.3 ? "before" : ratio > 0.7 ? "after" : "child";
+    return { body, targetId, kind };
+  };
   const move = (moveEvent) => {
     if (Math.hypot(moveEvent.clientX - start.x, moveEvent.clientY - start.y) > 8) dragged = true;
+    if (!dragged) return;
+    clearHint();
+    hint = probe(moveEvent.clientX, moveEvent.clientY);
+    if (hint) hint.body.classList.add(`is-drop-${hint.kind}`);
   };
   const up = (upEvent) => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
-    if (!dragged) return;
-    const drop = document.elementFromPoint(upEvent.clientX, upEvent.clientY)
-      ?.closest?.("[data-node-id]");
-    const parentId = drop?.dataset.nodeId;
-    if (parentId && parentId !== nodeId) moveNode(nodeId, parentId);
+    const target = dragged ? probe(upEvent.clientX, upEvent.clientY) : null;
+    clearHint();
+    if (target) void moveNode(nodeId, target);
   };
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", up);
@@ -1307,6 +2071,12 @@ window.addEventListener("keydown", (event) => {
       doRedo();
       return;
     }
+  }
+  if (state.layoutMode === "CANVAS"
+      && (event.key === "Delete" || event.key === "Backspace")
+      && boardDeleteSelection()) {
+    event.preventDefault();
+    return;
   }
   if (!state.selectedId) return;
   const node = state.nodes.get(state.selectedId);
@@ -1336,10 +2106,865 @@ window.addEventListener("resize", () => {
   if (state.editing) cancelEdit();
 });
 
+/* ---------------------------------------------------------------- 白板画布 */
+
+function isBoard() {
+  return state.layoutMode === "CANVAS";
+}
+
+function pointFromClient(clientX, clientY) {
+  const rect = el.canvas.getBoundingClientRect();
+  return {
+    x: (clientX - rect.left - state.view.x) / state.view.scale,
+    y: (clientY - rect.top - state.view.y) / state.view.scale,
+  };
+}
+
+function boardViewCenter() {
+  const rect = el.canvas.getBoundingClientRect();
+  return pointFromClient(rect.left + rect.width / 2, rect.top + rect.height / 2);
+}
+
+function syncDots() {
+  if (!isBoard()) return;
+  const gap = 20 * state.view.scale;
+  el.stage.style.backgroundSize = `${gap}px ${gap}px`;
+  el.stage.style.backgroundPosition = `${state.view.x}px ${state.view.y}px`;
+}
+
+function syncBoardUI() {
+  const board = isBoard();
+  el.stage.classList.toggle("has-dots", board);
+  el.boardLayoutBtn.textContent = board ? "切到树状" : "切到白板";
+  el.boardGroupBtn.hidden = !board;
+  el.boardHint.hidden = !board;
+  if (board) syncDots();
+  else {
+    el.stage.style.backgroundSize = "";
+    el.stage.style.backgroundPosition = "";
+  }
+}
+
+// 新建卡片错开摆放，别全叠在视口中心
+function boardPlacement() {
+  const center = boardViewCenter();
+  const offset = (state.nodes.size % 5) * 24;
+  return {
+    x: Math.round(center.x - 120 + offset),
+    y: Math.round(center.y - 30 + offset),
+    w: 240,
+    h: 72,
+  };
+}
+
+function boardGroupAt(x, y) {
+  let found = null;
+  for (const group of state.groups) {
+    if (x >= group.x && x <= group.x + group.w
+        && y >= group.y && y <= group.y + group.h) found = group.id;
+  }
+  return found;
+}
+
+function buildBoardNodeBody(node, missing) {
+  const body = document.createElement("div");
+  const isCard = node.kind === "CARD";
+  body.className = "mm-node-body" + (isCard ? " is-card" : "");
+  body.dataset.nodeId = node.id;
+  if (node.color) body.style.borderColor = node.color;
+  const inlineOptions = {
+    onRef: (annotationId) => revealAnnotation(annotationId, missing),
+    empty: "（空节点，双击输入）",
+  };
+  if (isCard) {
+    const flipped = state.cardBackShown.has(node.id);
+    const flip = document.createElement("button");
+    flip.type = "button";
+    flip.className = "mm-card-flip";
+    flip.textContent = flipped ? "正面" : "背面";
+    flip.title = "切换卡片正反面";
+    flip.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (flipped) state.cardBackShown.delete(node.id);
+      else state.cardBackShown.add(node.id);
+      renderAll();
+    });
+    body.append(flip);
+    body.append(flipped
+      ? renderInline(node.back || "（背面还没写内容）", inlineOptions)
+      : renderInline(cardFaceText(node), inlineOptions));
+    if (!flipped) {
+      const source = cardSource(node);
+      if (source.label) {
+        const row = document.createElement("div");
+        row.className = "mm-card-source";
+        const label = document.createElement("span");
+        label.textContent = source.label;
+        row.append(label);
+        if (source.action) {
+          const jump = document.createElement("button");
+          jump.type = "button";
+          jump.className = "mm-card-jump";
+          jump.textContent = "↗ 回原文";
+          jump.addEventListener("click", (event) => {
+            event.stopPropagation();
+            source.action();
+          });
+          row.append(jump);
+        }
+        body.append(row);
+      }
+      if (node.tags) {
+        const tags = document.createElement("div");
+        tags.className = "mm-card-tags";
+        for (const tag of node.tags.split(",").filter(Boolean)) {
+          const chip = document.createElement("span");
+          chip.className = `mm-card-tag tone-${tagTone(tag)}`;
+          chip.textContent = tag.trim();
+          tags.append(chip);
+        }
+        body.append(tags);
+      }
+    }
+  } else {
+    body.append(renderInline(node.text, inlineOptions));
+  }
+  return body;
+}
+
+function drawBoardEdges(override) {
+  el.edges.replaceChildren();
+  const boxOf = (id) => {
+    const node = state.nodes.get(id);
+    if (!node) return null;
+    const box = boardBox(node);
+    const moved = override?.get(id);
+    return moved ? { x: moved.x, y: moved.y, w: box.w, h: box.h } : box;
+  };
+  const labels = [];
+  for (const edge of state.edges) {
+    const from = boxOf(edge.from_id);
+    const to = boxOf(edge.to_id);
+    if (!from || !to) continue;
+    const a = sidePoint(from, edge.from_side);
+    const b = sidePoint(to, edge.to_side);
+    const d = curvePath(a, b, edge.from_side, edge.to_side);
+    const hit = document.createElementNS(SVG_NS, "path");
+    hit.setAttribute("d", d);
+    hit.setAttribute("class", "mm-edge-hit");
+    hit.dataset.edgeId = edge.id;
+    el.edges.append(hit);
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", d);
+    path.setAttribute("class", "mm-board-edge"
+      + (edge.id === state.selectedEdgeId ? " is-selected" : ""));
+    path.setAttribute("marker-end", "url(#mm-arrow)");
+    path.dataset.edgeId = edge.id;
+    el.edges.append(path);
+    if (edge.label) {
+      const label = document.createElementNS(SVG_NS, "text");
+      label.setAttribute("class", "mm-edge-label");
+      label.setAttribute("x", String((a.x + b.x) / 2));
+      label.setAttribute("y", String((a.y + b.y) / 2 - 6));
+      label.setAttribute("text-anchor", "middle");
+      label.textContent = edge.label.slice(0, 28);
+      // 标签也要带 edge id：否则双击标签文字会落到空白分支，变成「新建一张卡」
+      label.dataset.edgeId = edge.id;
+      labels.push(label);
+    }
+  }
+  // 标签统一最后追加：否则后画的连线的 14px 加宽命中区会盖在前面连线的标签上，
+  // 双击标签会被那条线截走，变成「点不到说明文字」。
+  for (const label of labels) el.edges.append(label);
+}
+
+const SNAP_KEY = "cardmap-snap-align";
+const SNAP_SCREEN_PX = 6;
+
+function snapEnabled() {
+  try { return localStorage.getItem(SNAP_KEY) !== "0"; } catch { return true; }
+}
+
+function syncSnapButton() {
+  const on = snapEnabled();
+  const buttons = [el.boardSnapToggle,
+    ...document.querySelectorAll('.mm-more-proxy[data-proxy-for="board-snap-toggle"]')];
+  for (const button of buttons) {
+    if (!button) continue;
+    button.setAttribute("aria-pressed", String(on));
+    button.classList.toggle("is-active", on);
+  }
+}
+
+if (el.boardSnapToggle) {
+  el.boardSnapToggle.addEventListener("click", () => {
+    try { localStorage.setItem(SNAP_KEY, snapEnabled() ? "0" : "1"); } catch { /* 隐私模式忽略 */ }
+    syncSnapButton();
+  });
+}
+
+function drawBoardGuides(guides) {
+  if (!el.boardGuides) return;
+  el.boardGuides.replaceChildren();
+  for (const guide of guides || []) {
+    const line = document.createElementNS(SVG_NS, "line");
+    line.setAttribute("class", "mm-guide");
+    if (guide.axis === "x") {
+      line.setAttribute("x1", String(guide.at));
+      line.setAttribute("x2", String(guide.at));
+      line.setAttribute("y1", String(guide.from));
+      line.setAttribute("y2", String(guide.to));
+    } else {
+      line.setAttribute("x1", String(guide.from));
+      line.setAttribute("x2", String(guide.to));
+      line.setAttribute("y1", String(guide.at));
+      line.setAttribute("y2", String(guide.at));
+    }
+    el.boardGuides.append(line);
+  }
+}
+
+function renderBoard() {
+  el.boardGroups.replaceChildren();
+  el.boardOverlay.replaceChildren();
+  el.edges.replaceChildren();
+  el.nodes.replaceChildren();
+  const nodes = [...state.nodes.values()];
+  const positions = new Map(nodes.map((node) => [node.id, boardBox(node)]));
+  // startEdit / centerOn / 搜索都读 state.layout.positions，白板下也给它一份
+  state.layout = { positions, edges: [], width: 0, height: 0, roots: [] };
+  el.emptyHint.hidden = nodes.length > 0 || !state.graphId;
+  if (!nodes.length && state.graphId) el.emptyHint.textContent = "双击空白处建第一张卡片。";
+  syncDots();
+  applyView();
+
+  const missing = new Set(
+    state.refs.filter((ref) => ref.anchor_state === "MISSING")
+      .map((ref) => ref.annotation_id),
+  );
+  for (const group of state.groups) {
+    const g = document.createElementNS(SVG_NS, "g");
+    g.setAttribute("class", "mm-board-group"
+      + (group.id === state.selectedGroupId ? " is-selected" : ""));
+    g.dataset.groupId = group.id;
+    const rect = document.createElementNS(SVG_NS, "rect");
+    rect.setAttribute("x", String(group.x));
+    rect.setAttribute("y", String(group.y));
+    rect.setAttribute("width", String(group.w));
+    rect.setAttribute("height", String(group.h));
+    rect.setAttribute("rx", "12");
+    rect.dataset.groupId = group.id;
+    g.append(rect);
+    const foreign = document.createElementNS(SVG_NS, "foreignObject");
+    foreign.setAttribute("x", String(group.x));
+    foreign.setAttribute("y", String(group.y + 2));
+    foreign.setAttribute("width", String(Math.max(80, group.w - 20)));
+    foreign.setAttribute("height", "24");
+    const label = document.createElement("div");
+    label.className = "mm-group-label";
+    label.dataset.groupId = group.id;
+    label.textContent = group.title;
+    foreign.append(label);
+    g.append(foreign);
+    const handle = document.createElementNS(SVG_NS, "rect");
+    handle.setAttribute("class", "mm-resize mm-group-resize");
+    handle.setAttribute("x", String(group.x + group.w - 10));
+    handle.setAttribute("y", String(group.y + group.h - 10));
+    handle.setAttribute("width", "10");
+    handle.setAttribute("height", "10");
+    handle.dataset.groupId = group.id;
+    g.append(handle);
+    el.boardGroups.append(g);
+  }
+
+  drawBoardEdges(null);
+
+  const hitSet = new Set(state.search.hits);
+  const currentHit = state.search.hits[state.search.cursor] || null;
+  for (const node of nodes) {
+    const box = positions.get(node.id);
+    const group = document.createElementNS(SVG_NS, "g");
+    group.setAttribute("class", "mm-node"
+      + (node.id === state.selectedId || state.boardSelection.has(node.id)
+        ? " is-selected" : "")
+      + (hitSet.has(node.id) ? " is-hit" : "")
+      + (node.id === currentHit ? " is-hit-current" : ""));
+    group.setAttribute("transform", `translate(${box.x},${box.y})`);
+    group.dataset.nodeId = node.id;
+    const foreign = document.createElementNS(SVG_NS, "foreignObject");
+    foreign.setAttribute("width", String(box.w));
+    foreign.setAttribute("height", String(box.h));
+    foreign.append(buildBoardNodeBody(node, missing));
+    group.append(foreign);
+    for (const side of BOARD_SIDES) {
+      const point = sidePoint({ x: 0, y: 0, w: box.w, h: box.h }, side);
+      const port = document.createElementNS(SVG_NS, "circle");
+      port.setAttribute("class", "mm-port");
+      port.setAttribute("cx", String(point.x));
+      port.setAttribute("cy", String(point.y));
+      port.setAttribute("r", String(BOARD_PORT_R));
+      port.dataset.nodeId = node.id;
+      port.dataset.side = side;
+      group.append(port);
+    }
+    const handle = document.createElementNS(SVG_NS, "rect");
+    handle.setAttribute("class", "mm-resize");
+    handle.setAttribute("x", String(box.w - 10));
+    handle.setAttribute("y", String(box.h - 10));
+    handle.setAttribute("width", "10");
+    handle.setAttribute("height", "10");
+    handle.dataset.nodeId = node.id;
+    group.append(handle);
+    el.nodes.append(group);
+  }
+}
+
+async function saveBoardChanges(body) {
+  if (!state.graphId) return null;
+  // 不在这里做本地乐观改写：write() 一进来就同步压一帧「改动前」快照，
+  // 若在它之前改了 state.nodes，撤销就会撤回到「已经拖动完」的位置。
+  // 拖动中的即时反馈已经直接改了 DOM transform，服务端返回后由 applyGraph 统一落位。
+  const payload = await write(`/api/mindmaps/${state.graphId}/board`, {
+    method: "POST", body,
+  });
+  if (!payload) renderAll(); // 失败时把画面拉回服务端/本地旧坐标
+  return payload;
+}
+
+function syncBoardSelection() {
+  // pointerdown 里绝不能 renderBoard()：重建 DOM 会让浏览器把后续 click / dblclick
+  // 派给「已经不存在的元素」，表现为卡片双击编不了、连线标签点不开（历史同款坑）。
+  el.nodes.querySelectorAll("g.mm-node").forEach((group) => {
+    const id = group.dataset.nodeId;
+    group.classList.toggle("is-selected",
+      id === state.selectedId || state.boardSelection.has(id));
+  });
+  el.edges.querySelectorAll(".mm-board-edge").forEach((path) => {
+    path.classList.toggle("is-selected", path.dataset.edgeId === state.selectedEdgeId);
+  });
+  el.boardGroups.querySelectorAll("g.mm-board-group").forEach((group) => {
+    group.classList.toggle("is-selected", group.dataset.groupId === state.selectedGroupId);
+  });
+}
+
+function boardPointerDown(event) {
+  const target = event.target;
+  if (target.closest?.(".mm-edge-input")) return;
+  const edgeHit = target.closest?.("[data-edge-id]");
+  if (edgeHit) {
+    state.selectedEdgeId = edgeHit.dataset.edgeId;
+    state.selectedId = null;
+    state.selectedGroupId = null;
+    state.boardSelection.clear();
+    syncBoardSelection();
+    renderDetail();
+    return;
+  }
+  const port = target.closest?.(".mm-port");
+  if (port) { startLink(event, port.dataset.nodeId, port.dataset.side); return; }
+  const groupResize = target.closest?.(".mm-group-resize");
+  if (groupResize) { startGroupResize(event, groupResize.dataset.groupId); return; }
+  const groupEl = target.closest?.("[data-group-id]");
+  if (groupEl) {
+    state.selectedGroupId = groupEl.dataset.groupId;
+    state.selectedId = null;
+    state.selectedEdgeId = null;
+    state.boardSelection.clear();
+    syncBoardSelection();
+    renderDetail();
+    startGroupMove(event, groupEl.dataset.groupId);
+    return;
+  }
+  const resize = target.closest?.(".mm-resize");
+  if (resize) { startBoardResize(event, resize.dataset.nodeId); return; }
+  const nodeEl = target.closest?.("[data-node-id]");
+  if (nodeEl) {
+    // 引用 chip / 翻面 / 回原文按钮自己处理点击：重建画布会吞掉 click
+    if (target.closest?.(".mm-ref, .mm-card-flip, .mm-card-jump")) return;
+    const id = nodeEl.dataset.nodeId;
+    if (!state.boardSelection.has(id)) {
+      state.boardSelection = new Set([id]);
+      state.selectedId = id;
+    }
+    state.selectedEdgeId = null;
+    state.selectedGroupId = null;
+    syncBoardSelection();
+    renderDetail();
+    startBoardDrag(event);
+    return;
+  }
+  state.selectedId = null;
+  state.selectedEdgeId = null;
+  state.selectedGroupId = null;
+  state.boardSelection.clear();
+  syncBoardSelection();
+  renderDetail();
+  if (event.shiftKey || event.altKey) { startPan(event); return; }
+  startMarquee(event);
+}
+
+function startBoardDrag(event) {
+  const ids = [...state.boardSelection];
+  if (!ids.length) return;
+  const start = { x: event.clientX, y: event.clientY };
+  const origins = new Map(ids.map((id) => [id, boardBox(state.nodes.get(id))]));
+  const selected = new Set(ids);
+  const targets = [...state.nodes.entries()]
+    .filter(([id]) => !selected.has(id))
+    .map(([, node]) => boardBox(node));
+  let dx = 0;
+  let dy = 0;
+  let finalDx = 0;
+  let finalDy = 0;
+  let moved = false;
+  const move = (ev) => {
+    dx = (ev.clientX - start.x) / state.view.scale;
+    dy = (ev.clientY - start.y) / state.view.scale;
+    if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 3) return;
+    moved = true;
+    // Alt 临时关掉吸附；阈值按缩放换算，保证屏幕手感恒定 6px。
+    const snapped = (snapEnabled() && !ev.altKey)
+      ? snapBoardMove(origins, targets, dx, dy, SNAP_SCREEN_PX / state.view.scale)
+      : { dx, dy, guides: [] };
+    finalDx = snapped.dx;
+    finalDy = snapped.dy;
+    const override = new Map();
+    for (const id of ids) {
+      const box = origins.get(id);
+      override.set(id, { x: box.x + finalDx, y: box.y + finalDy });
+      const g = el.nodes.querySelector(`[data-node-id="${id}"]`);
+      if (g) g.setAttribute("transform", `translate(${box.x + finalDx},${box.y + finalDy})`);
+    }
+    drawBoardEdges(override);
+    drawBoardGuides(snapped.guides);
+  };
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    drawBoardGuides([]);
+    if (!moved) return;
+    // 吸附后的坐标才落库：看到的参考线位置必须等于保存后的位置。
+    const changes = boardMoveChanges(ids, origins, finalDx, finalDy, boardGroupAt)
+      .map((change) => ({
+        ...change,
+        // 已在组内的卡片单拖时保持归属，避免「整体移动不改布局」被悄悄破坏。
+        group_id: state.nodes.get(change.id)?.group_id ?? change.group_id,
+      }));
+    void saveBoardChanges({ nodes: changes });
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+}
+
+function startBoardResize(event, nodeId) {
+  const node = state.nodes.get(nodeId);
+  if (!node) return;
+  const start = { x: event.clientX, y: event.clientY };
+  const box = boardBox(node);
+  let w = box.w;
+  let h = box.h;
+  let moved = false;
+  const move = (ev) => {
+    w = Math.max(160, Math.min(560, box.w + (ev.clientX - start.x) / state.view.scale));
+    h = Math.max(40, Math.min(600, box.h + (ev.clientY - start.y) / state.view.scale));
+    if (Math.abs(ev.clientX - start.x) + Math.abs(ev.clientY - start.y) < 3) return;
+    moved = true;
+    const g = el.nodes.querySelector(`[data-node-id="${nodeId}"]`);
+    const foreign = g?.querySelector("foreignObject");
+    if (foreign) {
+      foreign.setAttribute("width", String(w));
+      foreign.setAttribute("height", String(h));
+    }
+    const handle = g?.querySelector(".mm-resize");
+    if (handle) {
+      handle.setAttribute("x", String(w - 10));
+      handle.setAttribute("y", String(h - 10));
+    }
+    const points = {
+      top: [w / 2, 0], right: [w, h / 2],
+      bottom: [w / 2, h], left: [0, h / 2],
+    };
+    g?.querySelectorAll(".mm-port").forEach((port) => {
+      const point = points[port.dataset.side];
+      if (!point) return;
+      port.setAttribute("cx", String(point[0]));
+      port.setAttribute("cy", String(point[1]));
+    });
+  };
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    if (!moved) return;
+    void saveBoardChanges({ nodes: [{ id: nodeId, w, h }] });
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+}
+
+function startGroupMove(event, groupId) {
+  const group = state.groups.find((item) => item.id === groupId);
+  if (!group) return;
+  const members = [...state.nodes.values()].filter((node) => node.group_id === groupId);
+  const start = { x: event.clientX, y: event.clientY };
+  const origin = { x: group.x, y: group.y };
+  const memberOrigins = members.map((node) => ({ id: node.id, box: boardBox(node) }));
+  let dx = 0;
+  let dy = 0;
+  let moved = false;
+  const move = (ev) => {
+    dx = (ev.clientX - start.x) / state.view.scale;
+    dy = (ev.clientY - start.y) / state.view.scale;
+    if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 3) return;
+    moved = true;
+    const g = el.boardGroups.querySelector(`[data-group-id="${groupId}"]`);
+    if (g) g.setAttribute("transform", `translate(${dx},${dy})`);
+    const override = new Map();
+    for (const member of memberOrigins) {
+      override.set(member.id, { x: member.box.x + dx, y: member.box.y + dy });
+      const ng = el.nodes.querySelector(`[data-node-id="${member.id}"]`);
+      if (ng) {
+        ng.setAttribute("transform",
+          `translate(${member.box.x + dx},${member.box.y + dy})`);
+      }
+    }
+    drawBoardEdges(override);
+  };
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    if (!moved) return;
+    const changes = memberOrigins.map((member) => ({
+      id: member.id, x: member.box.x + dx, y: member.box.y + dy,
+    }));
+    void saveBoardChanges({
+      nodes: changes,
+      groups: [{ id: groupId, x: origin.x + dx, y: origin.y + dy }],
+    });
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+}
+
+function startGroupResize(event, groupId) {
+  const group = state.groups.find((item) => item.id === groupId);
+  if (!group) return;
+  const start = { x: event.clientX, y: event.clientY };
+  let w = group.w;
+  let h = group.h;
+  let moved = false;
+  const move = (ev) => {
+    w = Math.max(160, Math.min(4000, group.w + (ev.clientX - start.x) / state.view.scale));
+    h = Math.max(100, Math.min(4000, group.h + (ev.clientY - start.y) / state.view.scale));
+    if (Math.abs(ev.clientX - start.x) + Math.abs(ev.clientY - start.y) < 3) return;
+    moved = true;
+    const rect = el.boardGroups.querySelector(`[data-group-id="${groupId}"] rect`);
+    if (rect) {
+      rect.setAttribute("width", String(w));
+      rect.setAttribute("height", String(h));
+    }
+  };
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    if (!moved) return;
+    void saveBoardChanges({ groups: [{ id: groupId, w, h }] });
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+}
+
+function startMarquee(event) {
+  const start = pointFromClient(event.clientX, event.clientY);
+  const marquee = document.createElementNS(SVG_NS, "rect");
+  marquee.setAttribute("class", "mm-marquee");
+  el.boardOverlay.append(marquee);
+  let last = { ...start };
+  const move = (ev) => {
+    last = pointFromClient(ev.clientX, ev.clientY);
+    marquee.setAttribute("x", String(Math.min(start.x, last.x)));
+    marquee.setAttribute("y", String(Math.min(start.y, last.y)));
+    marquee.setAttribute("width", String(Math.abs(last.x - start.x)));
+    marquee.setAttribute("height", String(Math.abs(last.y - start.y)));
+  };
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    marquee.remove();
+    if (Math.abs(last.x - start.x) + Math.abs(last.y - start.y) < 6) return;
+    const left = Math.min(start.x, last.x);
+    const right = Math.max(start.x, last.x);
+    const top = Math.min(start.y, last.y);
+    const bottom = Math.max(start.y, last.y);
+    state.boardSelection = new Set(
+      [...state.nodes.values()]
+        .filter((node) => {
+          const box = boardBox(node);
+          return box.x < right && box.x + box.w > left
+            && box.y < bottom && box.y + box.h > top;
+        })
+        .map((node) => node.id),
+    );
+    state.selectedId = state.boardSelection.size === 1
+      ? [...state.boardSelection][0] : null;
+    renderBoard();
+    renderDetail();
+    if (state.boardSelection.size > 1) say(`已选中 ${state.boardSelection.size} 张卡片`);
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+}
+
+function startLink(event, fromId, fromSide) {
+  const node = state.nodes.get(fromId);
+  if (!node) return;
+  const anchor = sidePoint(boardBox(node), fromSide);
+  const draft = document.createElementNS(SVG_NS, "path");
+  draft.setAttribute("class", "mm-link-draft");
+  el.boardOverlay.append(draft);
+  const move = (ev) => {
+    const point = pointFromClient(ev.clientX, ev.clientY);
+    draft.setAttribute("d", curvePath(anchor, point, fromSide, "left"));
+  };
+  const up = (ev) => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    draft.remove();
+    const point = pointFromClient(ev.clientX, ev.clientY);
+    const hit = document.elementFromPoint(ev.clientX, ev.clientY)
+      ?.closest?.("[data-node-id]");
+    const toId = hit?.dataset.nodeId;
+    if (toId && toId !== fromId) {
+      const toSide = nearestSide(boardBox(state.nodes.get(toId)), point.x, point.y);
+      void write(`/api/mindmaps/${state.graphId}/edges`, {
+        method: "POST",
+        body: {
+          from_id: fromId, to_id: toId,
+          from_side: fromSide, to_side: toSide,
+        },
+      });
+      return;
+    }
+    void createLinkedNode(fromId, fromSide, point);
+  };
+  move(event);
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+}
+
+// 拖到空白处：直接新建一张卡片并连上，省掉「先建卡再连线」两步
+async function createLinkedNode(fromId, fromSide, point) {
+  const payload = await write(`/api/mindmaps/${state.graphId}/nodes`, {
+    method: "POST",
+    body: {
+      text: "", parent_id: null,
+      x: Math.round(point.x - 120), y: Math.round(point.y - 22),
+      w: 240, h: 60,
+    },
+  });
+  const id = payload?.node_id;
+  if (!id) return;
+  await write(`/api/mindmaps/${state.graphId}/edges`, {
+    method: "POST",
+    body: { from_id: fromId, to_id: id, from_side: fromSide, to_side: "left" },
+  });
+  state.selectedId = id;
+  renderAll();
+  startEdit(id);
+}
+
+function editEdgeLabel(edgeId, event) {
+  const edge = state.edges.find((item) => item.id === edgeId);
+  if (!edge) return;
+  const point = pointFromClient(event.clientX, event.clientY);
+  const foreign = document.createElementNS(SVG_NS, "foreignObject");
+  foreign.setAttribute("x", String(point.x - 110));
+  foreign.setAttribute("y", String(point.y - 16));
+  foreign.setAttribute("width", "220");
+  foreign.setAttribute("height", "32");
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "mm-edge-input";
+  input.value = edge.label || "";
+  input.placeholder = "连线说明，回车保存";
+  foreign.append(input);
+  el.boardOverlay.append(foreign);
+  input.focus();
+  let done = false;
+  const commit = async () => {
+    if (done) return;
+    done = true;
+    const label = input.value.trim();
+    foreign.remove();
+    if (label !== (edge.label || "")) {
+      await write(`/api/mindmaps/${state.graphId}/edges/${edgeId}`, {
+        method: "PATCH", body: { label },
+      });
+    }
+  };
+  input.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") { ev.preventDefault(); void commit(); }
+    if (ev.key === "Escape") { done = true; foreign.remove(); }
+  });
+  input.addEventListener("blur", () => { void commit(); });
+}
+
+function renameBoardGroup(groupId) {
+  const group = state.groups.find((item) => item.id === groupId);
+  if (!group) return;
+  const title = window.prompt("分组名称", group.title || "");
+  if (title === null) return;
+  void write(`/api/mindmaps/${state.graphId}/groups/${groupId}`, {
+    method: "PATCH", body: { title: title.trim() || "分组" },
+  });
+}
+
+async function boardDblClick(event) {
+  const target = event.target;
+  if (target.closest?.(".mm-edge-input")) return;
+  const edgeHit = target.closest?.("[data-edge-id]");
+  if (edgeHit) { editEdgeLabel(edgeHit.dataset.edgeId, event); return; }
+  const groupEl = target.closest?.("[data-group-id]");
+  if (groupEl) { renameBoardGroup(groupEl.dataset.groupId); return; }
+  const nodeEl = target.closest?.("[data-node-id]");
+  if (nodeEl) {
+    event.preventDefault();
+    startEdit(nodeEl.dataset.nodeId);
+    return;
+  }
+  if (!state.graphId) return;
+  const point = pointFromClient(event.clientX, event.clientY);
+  const payload = await write(`/api/mindmaps/${state.graphId}/nodes`, {
+    method: "POST",
+    body: {
+      text: "", parent_id: null,
+      x: Math.round(point.x - 120), y: Math.round(point.y - 22),
+      w: 240, h: 60,
+    },
+  });
+  const id = payload?.node_id;
+  if (!id) return;
+  state.selectedId = id;
+  renderAll();
+  startEdit(id);
+}
+
+async function createBoardGroup() {
+  if (!state.graphId) return;
+  const selected = [...state.boardSelection]
+    .map((id) => state.nodes.get(id))
+    .filter(Boolean);
+  if (selected.length >= 2) {
+    // 选中多张卡：按并集包围盒一次建成组，并把它们一起写进新分组。
+    const rect = groupBoxFromBoxes(selected.map((node) => boardBox(node)), 24);
+    if (!rect) return;
+    const groupId = crypto.randomUUID().toLowerCase();
+    const payload = await write(`/api/mindmaps/${state.graphId}/board`, {
+      method: "POST",
+      body: {
+        nodes: selected.map((node) => ({ id: node.id, group_id: groupId })),
+        groups: [{ id: groupId, title: "分组", ...rect }],
+      },
+    });
+    if (!payload) return;
+    say(`已把 ${selected.length} 张卡片组成分组，拖动分组框可整体移动`);
+    return;
+  }
+  const center = boardViewCenter();
+  await write(`/api/mindmaps/${state.graphId}/groups`, {
+    method: "POST",
+    body: {
+      title: "新建分组",
+      x: Math.round(center.x - 170), y: Math.round(center.y - 110),
+      w: 340, h: 220,
+    },
+  });
+  say("已新建分组，选中多张卡片后点「＋ 分组」可直接成组");
+}
+
+async function switchLayout(mode) {
+  if (!state.graphId || mode === state.layoutMode) return;
+  if (mode === "CANVAS") {
+    const nodes = [...state.nodes.values()];
+    const needBake = nodes.some((node) => !Number.isFinite(node.x) || !Number.isFinite(node.y));
+    if (needBake && nodes.length) {
+      // 树 → 白板：把自动布局坐标烘进 x/y，并把父子关系转成初始连线
+      const layout = layoutTree(
+        nodes, (node) => estimateNodeSize(node.text, METRICS), METRICS,
+      );
+      const boardNodes = nodes.map((node) => {
+        const box = layout.positions.get(node.id);
+        return {
+          id: node.id,
+          x: box?.x ?? 0, y: box?.y ?? 0,
+          w: box?.w ?? 240, h: box?.h ?? 40,
+        };
+      });
+      const boardEdges = layout.edges.map((edge) => ({
+        from_id: edge.parentId, to_id: edge.childId,
+        from_side: "right", to_side: "left",
+      }));
+      const baked = await write(`/api/mindmaps/${state.graphId}/board`, {
+        method: "POST", body: { nodes: boardNodes, edges: boardEdges },
+      });
+      if (!baked) return;
+    }
+  }
+  const payload = await write(`/api/mindmaps/${state.graphId}`, {
+    method: "PATCH", body: { layout_mode: mode },
+  });
+  if (!payload) return;
+  state.view = { x: 60, y: 60, scale: 1 };
+  state.boardSelection.clear();
+  state.selectedEdgeId = null;
+  state.selectedGroupId = null;
+  renderAll();
+  say(mode === "CANVAS"
+    ? "已切到白板：拖卡片四边中点可连线" : "已切到树状布局");
+}
+
+function boardDeleteSelection() {
+  if (state.selectedEdgeId) {
+    const id = state.selectedEdgeId;
+    state.selectedEdgeId = null;
+    void write(`/api/mindmaps/${state.graphId}/edges/${id}?expected_rev=${state.rev}`,
+      { method: "DELETE" });
+    return true;
+  }
+  if (state.selectedGroupId) {
+    const id = state.selectedGroupId;
+    state.selectedGroupId = null;
+    void write(`/api/mindmaps/${state.graphId}/groups/${id}?expected_rev=${state.rev}`,
+      { method: "DELETE" });
+    return true;
+  }
+  const ids = [...state.boardSelection];
+  if (ids.length > 1) {
+    if (!window.confirm(`删除选中的 ${ids.length} 张卡片？`)) return true;
+    void deleteBoardNodes(ids);
+    return true;
+  }
+  return false;
+}
+
+async function deleteBoardNodes(ids) {
+  for (const id of ids) {
+    await write(`/api/mindmaps/${state.graphId}/nodes/${id}?expected_rev=${state.rev}`,
+      { method: "DELETE" });
+  }
+  state.boardSelection.clear();
+  state.selectedId = null;
+  renderAll();
+  say(`已删除 ${ids.length} 张卡片`);
+}
+
 /* ---------------------------------------------------------------- 启动 */
 
 document.body.dataset.theme = new URLSearchParams(location.search).get("theme") === "dark"
   ? "dark" : "light";
 renderAll();
+syncSnapButton();
 updateHistoryButtons();
 say("等待书籍上下文…");
+
+// 宿主等这条消息再把暂存的选区推过来，避免 iframe 未加载完时 postMessage 丢失。
+try { parent.postMessage({ type: "lt-cardmap-ready" }, "*"); } catch { /* 独立打开时忽略 */ }

@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -79,6 +80,14 @@ def _clean_snapshot(value) -> list[dict]:
             "collapsed": 0 if item.get("collapsed") is None
             else _clean_collapsed(item.get("collapsed")),
             "color": _clean_color(item.get("color")),
+            "kind": _clean_kind(item.get("kind")),
+            "back": _clean_back(item.get("back")),
+            "tags": _clean_tags(item.get("tags")),
+            "x": _clean_coord(item.get("x")),
+            "y": _clean_coord(item.get("y")),
+            "w": _clean_coord(item.get("w"), minimum=160, maximum=560),
+            "h": _clean_coord(item.get("h"), minimum=40, maximum=600),
+            "group_id": str(item.get("group_id") or "").strip().lower() or None,
         })
     parents = {item["id"]: item["parent_id"] for item in cleaned}
     for item in cleaned:
@@ -151,6 +160,34 @@ def _clean_color(value):
     return value.strip().upper()
 
 
+def _clean_kind(value) -> str:
+    """节点类型：NODE 普通节点 / CARD 摘录卡。旧数据统一回落成 NODE。"""
+    if value in (None, ""):
+        return "NODE"
+    if not isinstance(value, str) or value.strip().upper() not in ("NODE", "CARD"):
+        raise ValueError("节点类型只能是 NODE 或 CARD。")
+    return value.strip().upper()
+
+
+def _clean_back(value) -> str:
+    """卡片背面（自己的理解）。复用正文长度限制，普通节点传空串。"""
+    return _clean_text(value or "")
+
+
+def _clean_tags(value) -> str:
+    """标签：接受数组或逗号分隔字符串，去重、限长、最多 8 个。"""
+    if value in (None, ""):
+        return ""
+    items = [str(item) for item in value] if isinstance(value, (list, tuple)) \
+        else re.split(r"[,，;；]", str(value))
+    cleaned = []
+    for item in items:
+        tag = item.strip()[:24]
+        if tag and tag not in cleaned:
+            cleaned.append(tag)
+    return ",".join(cleaned[:8])
+
+
 def _clean_collapsed(value) -> int:
     if isinstance(value, bool):
         return 1 if value else 0
@@ -165,6 +202,88 @@ def _clean_chapter_key(value):
     if not isinstance(value, str):
         raise ValueError("章节标识必须是文本。")
     return value.strip()[:CHAPTER_KEY_LIMIT] or None
+
+
+def _clean_coord(value, *, minimum=None, maximum=None):
+    """白板坐标：None 表示还没手动摆过；数字必须是有限值并夹在范围内。"""
+    if value in (None, ""):
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("坐标必须是数字。")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("坐标必须是有限数字。")
+    if minimum is not None:
+        number = max(number, minimum)
+    if maximum is not None:
+        number = min(number, maximum)
+    return round(number, 2)
+
+
+def _clean_side(value, default="right") -> str:
+    if value in (None, ""):
+        return default
+    if not isinstance(value, str) or value.strip().lower() not in ("top", "right", "bottom", "left"):
+        raise ValueError("连线端点方向无效。")
+    return value.strip().lower()
+
+
+def _clean_layout_mode(value) -> str:
+    if value in (None, ""):
+        return "TREE"
+    if not isinstance(value, str) or value.strip().upper() not in ("TREE", "CANVAS"):
+        raise ValueError("布局模式只能是 TREE 或 CANVAS。")
+    return value.strip().upper()
+
+
+def _clean_label(value) -> str:
+    return _clean_text(value or "")[:200]
+
+
+def _clean_edge_snapshot(value) -> list[dict]:
+    if not isinstance(value, list):
+        raise ValueError("连线快照必须是数组。")
+    cleaned, seen = [], set()
+    for index, item in enumerate(value):
+        if not isinstance(item, dict):
+            raise ValueError(f"第 {index + 1} 条连线格式不对。")
+        edge_id = str(item.get("id") or "").strip().lower()
+        if not _NODE_ID.match(edge_id) or edge_id in seen:
+            raise ValueError("连线快照里有无效或重复的 id。")
+        seen.add(edge_id)
+        cleaned.append({
+            "id": edge_id,
+            "from_id": str(item.get("from_id") or "").strip().lower(),
+            "to_id": str(item.get("to_id") or "").strip().lower(),
+            "from_side": _clean_side(item.get("from_side"), "right"),
+            "to_side": _clean_side(item.get("to_side"), "left"),
+            "label": _clean_label(item.get("label")),
+            "color": _clean_color(item.get("color")),
+        })
+    return cleaned
+
+
+def _clean_group_snapshot(value) -> list[dict]:
+    if not isinstance(value, list):
+        raise ValueError("分组快照必须是数组。")
+    cleaned, seen = [], set()
+    for index, item in enumerate(value):
+        if not isinstance(item, dict):
+            raise ValueError(f"第 {index + 1} 个分组格式不对。")
+        group_id = str(item.get("id") or "").strip().lower()
+        if not _NODE_ID.match(group_id) or group_id in seen:
+            raise ValueError("分组快照里有无效或重复的 id。")
+        seen.add(group_id)
+        cleaned.append({
+            "id": group_id,
+            "title": _clean_title(item.get("title"), "分组"),
+            "x": _clean_coord(item.get("x")) or 0,
+            "y": _clean_coord(item.get("y")) or 0,
+            "w": _clean_coord(item.get("w"), minimum=160, maximum=4000) or 320,
+            "h": _clean_coord(item.get("h"), minimum=100, maximum=4000) or 220,
+            "color": _clean_color(item.get("color")),
+        })
+    return cleaned
 
 
 def _clean_rev(value):
@@ -193,6 +312,7 @@ class MindMapService:
             "book_title_snapshot": row["book_title_snapshot"],
             "chapter_key": row["chapter_key"],
             "chapter_title_snapshot": row["chapter_title_snapshot"],
+            "layout_mode": row["layout_mode"] if "layout_mode" in row.keys() else "TREE",
             "rev": row["rev"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
@@ -208,6 +328,14 @@ class MindMapService:
             "text": row["text"],
             "collapsed": bool(row["collapsed"]),
             "color": row["color"],
+            "kind": row["kind"] if "kind" in row.keys() else "NODE",
+            "back": row["back"] if "back" in row.keys() else "",
+            "tags": row["tags"] if "tags" in row.keys() else "",
+            "x": row["x"] if "x" in row.keys() else None,
+            "y": row["y"] if "y" in row.keys() else None,
+            "w": row["w"] if "w" in row.keys() else None,
+            "h": row["h"] if "h" in row.keys() else None,
+            "group_id": row["group_id"] if "group_id" in row.keys() else None,
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
@@ -222,6 +350,25 @@ class MindMapService:
             "page_index": row["page_index"],
             "book_title_snapshot": row["book_title_snapshot"],
             "anchor_state": row["anchor_state"],
+        }
+
+    @staticmethod
+    def _edge_row(row) -> dict:
+        return {
+            "id": row["id"], "graph_id": row["graph_id"],
+            "from_id": row["from_id"], "to_id": row["to_id"],
+            "from_side": row["from_side"], "to_side": row["to_side"],
+            "label": row["label"], "color": row["color"],
+            "created_at": row["created_at"], "updated_at": row["updated_at"],
+        }
+
+    @staticmethod
+    def _group_row(row) -> dict:
+        return {
+            "id": row["id"], "graph_id": row["graph_id"],
+            "title": row["title"], "x": row["x"], "y": row["y"],
+            "w": row["w"], "h": row["h"], "color": row["color"],
+            "created_at": row["created_at"], "updated_at": row["updated_at"],
         }
 
     # -- 内部工具 -----------------------------------------------------------
@@ -457,10 +604,20 @@ class MindMapService:
             "SELECT * FROM mindmap_refs WHERE graph_id = ? ORDER BY created_at",
             (graph["id"],),
         ).fetchall()
+        edges = connection.execute(
+            "SELECT * FROM mindmap_edges WHERE graph_id = ? ORDER BY created_at",
+            (graph["id"],),
+        ).fetchall()
+        groups = connection.execute(
+            "SELECT * FROM mindmap_groups WHERE graph_id = ? ORDER BY created_at",
+            (graph["id"],),
+        ).fetchall()
         return {
             "graph": self._graph_row(graph),
             "nodes": [self._node_row(row) for row in nodes],
             "refs": [self._ref_row(row) for row in refs],
+            "edges": [self._edge_row(row) for row in edges],
+            "groups": [self._group_row(row) for row in groups],
         }
 
     def list_graphs(self, revision_id: str | None = None) -> dict:
@@ -504,8 +661,10 @@ class MindMapService:
         book_source_revision_id=None,
         chapter_key=None,
         chapter_title=None,
+        layout_mode=None,
     ) -> dict:
         clean_scope = _clean_scope(scope)
+        clean_layout = _clean_layout_mode(layout_mode)
         clean_chapter_key = _clean_chapter_key(chapter_key)
         clean_chapter_title = None
         if chapter_title is not None:
@@ -525,8 +684,9 @@ class MindMapService:
                 """
                 INSERT INTO mindmap_graphs
                     (id, title, scope, book_source_revision_id, book_title_snapshot,
-                     chapter_key, chapter_title_snapshot, rev, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                     chapter_key, chapter_title_snapshot, layout_mode, rev,
+                     created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
                 """,
                 (
                     graph_id,
@@ -536,6 +696,7 @@ class MindMapService:
                     book_title,
                     clean_chapter_key,
                     clean_chapter_title,
+                    clean_layout,
                     now,
                     now,
                 ),
@@ -552,10 +713,13 @@ class MindMapService:
         book_source_revision_id=_UNSET,
         chapter_key=_UNSET,
         chapter_title=_UNSET,
+        layout_mode=_UNSET,
     ) -> dict:
         changes: dict = {}
         with self.database.connect() as connection:
             row = self._fetch_graph(connection, graph_id)
+            if layout_mode is not _UNSET:
+                changes["layout_mode"] = _clean_layout_mode(layout_mode)
             if title is not _UNSET:
                 changes["title"] = _clean_title(title, row["title"])
             if scope is not _UNSET:
@@ -606,9 +770,20 @@ class MindMapService:
         text=None,
         color=None,
         collapsed=None,
+        kind=None,
+        back=None,
+        tags=None,
+        x=None,
+        y=None,
+        w=None,
+        h=None,
+        group_id=None,
         expected_rev=None,
     ) -> dict:
         clean_text = _clean_text(text)
+        clean_kind = _clean_kind(kind)
+        clean_back = _clean_back(back)
+        clean_tags = _clean_tags(tags)
         with self.database.connect() as connection:
             graph = self._fetch_graph(connection, graph_id)
             if self._node_count(connection, graph_id) >= MAX_NODES_PER_GRAPH:
@@ -635,8 +810,8 @@ class MindMapService:
                 """
                 INSERT INTO mindmap_nodes
                     (id, graph_id, parent_id, order_index, text, collapsed, color,
-                     created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     kind, back, tags, x, y, w, h, group_id, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     node_id,
@@ -646,6 +821,14 @@ class MindMapService:
                     clean_text,
                     0 if collapsed is None else _clean_collapsed(collapsed),
                     _clean_color(color),
+                    clean_kind,
+                    clean_back,
+                    clean_tags,
+                    _clean_coord(x),
+                    _clean_coord(y),
+                    _clean_coord(w, minimum=160, maximum=560),
+                    _clean_coord(h, minimum=40, maximum=600),
+                    self._check_group(connection, graph_id, group_id),
                     now,
                     now,
                 ),
@@ -663,14 +846,21 @@ class MindMapService:
         text=_UNSET,
         collapsed=_UNSET,
         color=_UNSET,
+        back=_UNSET,
+        tags=_UNSET,
         parent_id=_UNSET,
         after_id=None,
+        x=_UNSET,
+        y=_UNSET,
+        w=_UNSET,
+        h=_UNSET,
+        group_id=_UNSET,
     ) -> dict:
         with self.database.connect() as connection:
             graph = self._fetch_graph(connection, graph_id)
             row = self._fetch_node(connection, graph_id, node_id)
             changes: dict = {}
-            moved = parent_id is not _UNSET or after_id not in (None, "")
+            moved = parent_id is not _UNSET or after_id is not None
             target_parent = row["parent_id"]
             if parent_id is not _UNSET:
                 target_parent = parent_id if parent_id not in (None, "") else None
@@ -686,6 +876,20 @@ class MindMapService:
                 changes["collapsed"] = _clean_collapsed(collapsed)
             if color is not _UNSET:
                 changes["color"] = _clean_color(color)
+            if back is not _UNSET:
+                changes["back"] = _clean_back(back)
+            if tags is not _UNSET:
+                changes["tags"] = _clean_tags(tags)
+            if x is not _UNSET:
+                changes["x"] = _clean_coord(x)
+            if y is not _UNSET:
+                changes["y"] = _clean_coord(y)
+            if w is not _UNSET:
+                changes["w"] = _clean_coord(w, minimum=160, maximum=560)
+            if h is not _UNSET:
+                changes["h"] = _clean_coord(h, minimum=40, maximum=600)
+            if group_id is not _UNSET:
+                changes["group_id"] = self._check_group(connection, graph_id, group_id)
             clean_text = None
             if text is not _UNSET:
                 clean_text = _clean_text(text)
@@ -708,7 +912,11 @@ class MindMapService:
                     if item["id"] != str(node_id)
                 ]
                 position = len(siblings)
-                if after_id:
+                # PATCH 里显式带 after_id:"" 表示「插到最前面」（拖放到首个兄弟之前）；
+                # 省略 after_id 时仍是 None，落到末尾，兼容旧的改父级请求。
+                if after_id == "":
+                    position = 0
+                elif after_id:
                     matches = [index for index, item in enumerate(siblings)
                                if item["id"] == str(after_id)]
                     if matches:
@@ -730,6 +938,13 @@ class MindMapService:
             row = self._fetch_node(connection, graph_id, node_id)
             removed = self._descendant_ids(connection, graph_id, node_id)
             self._bump(connection, graph_id, _clean_rev(expected_rev))
+            gone = set(removed) | {str(node_id)}
+            marks = ",".join("?" for _ in gone)
+            connection.execute(
+                f"DELETE FROM mindmap_edges WHERE graph_id = ? "
+                f"AND (from_id IN ({marks}) OR to_id IN ({marks}))",
+                (str(graph_id), *gone, *gone),
+            )
             connection.execute(
                 "DELETE FROM mindmap_nodes WHERE id = ? AND graph_id = ?",
                 (str(node_id), str(graph_id)),
@@ -791,8 +1006,8 @@ class MindMapService:
                     """
                     INSERT INTO mindmap_nodes
                         (id, graph_id, parent_id, order_index, text, collapsed, color,
-                         created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         kind, back, tags, x, y, w, h, group_id, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         node_id,
@@ -803,6 +1018,14 @@ class MindMapService:
                         0 if item.get("collapsed") is None
                         else _clean_collapsed(item.get("collapsed")),
                         _clean_color(item.get("color")),
+                        _clean_kind(item.get("kind")),
+                        _clean_back(item.get("back")),
+                        _clean_tags(item.get("tags")),
+                        _clean_coord(item.get("x")),
+                        _clean_coord(item.get("y")),
+                        _clean_coord(item.get("w"), minimum=160, maximum=560),
+                        _clean_coord(item.get("h"), minimum=40, maximum=600),
+                        None,
                         now,
                         now,
                     ),
@@ -816,13 +1039,24 @@ class MindMapService:
                 self._sync_refs(connection, graph, node_id, row["text"], existed=False)
             return {"created": created, **self._load(connection, graph_id)}
 
-    def restore(self, graph_id: str, *, nodes: list, expected_rev=None) -> dict:
+    def restore(
+        self,
+        graph_id: str,
+        *,
+        nodes: list,
+        edges=None,
+        groups=None,
+        expected_rev=None,
+    ) -> dict:
         """整图快照恢复（撤销/重做）。
 
-        与 :meth:`batch` 的区别：这里**保留节点 id**，所以撤销之后节点身份、
-        选中态和 refs 都还在原位；代价是整表重写，只在用户按 Ctrl+Z 时发生。
+        保留节点 id，所以撤销之后节点身份、选中态和 refs 都还在原位。白板模式下
+        前端把 edges / groups 一起塞进快照；**传了才整表重写**，不传则保持原样，
+        兼容只改了树结构的旧调用。边与组不建节点级联外键，正是为了这里。
         """
         cleaned = _clean_snapshot(nodes)
+        clean_edges = _clean_edge_snapshot(edges) if edges is not None else None
+        clean_groups = _clean_group_snapshot(groups) if groups is not None else None
         with self.database.connect() as connection:
             graph = self._fetch_graph(connection, graph_id)
             self._bump(connection, graph_id, _clean_rev(expected_rev))
@@ -835,18 +1069,14 @@ class MindMapService:
                     """
                     INSERT INTO mindmap_nodes
                         (id, graph_id, parent_id, order_index, text, collapsed, color,
-                         created_at, updated_at)
-                    VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)
+                         kind, back, tags, x, y, w, h, group_id, created_at, updated_at)
+                    VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        item["id"],
-                        graph["id"],
-                        item["order_index"],
-                        item["text"],
-                        item["collapsed"],
-                        item["color"],
-                        now,
-                        now,
+                        item["id"], graph["id"], item["order_index"], item["text"],
+                        item["collapsed"], item["color"], item["kind"], item["back"],
+                        item["tags"], item["x"], item["y"], item["w"], item["h"],
+                        item["group_id"], now, now,
                     ),
                 )
             for item in cleaned:
@@ -856,8 +1086,321 @@ class MindMapService:
                     "UPDATE mindmap_nodes SET parent_id = ? WHERE id = ? AND graph_id = ?",
                     (item["parent_id"], item["id"], graph["id"]),
                 )
+            if clean_edges is not None:
+                connection.execute(
+                    "DELETE FROM mindmap_edges WHERE graph_id = ?", (graph["id"],)
+                )
+                for edge in clean_edges:
+                    connection.execute(
+                        """
+                        INSERT INTO mindmap_edges
+                            (id, graph_id, from_id, to_id, from_side, to_side,
+                             label, color, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (edge["id"], graph["id"], edge["from_id"], edge["to_id"],
+                         edge["from_side"], edge["to_side"], edge["label"],
+                         edge["color"], now, now),
+                    )
+            if clean_groups is not None:
+                connection.execute(
+                    "DELETE FROM mindmap_groups WHERE graph_id = ?", (graph["id"],)
+                )
+                for group in clean_groups:
+                    connection.execute(
+                        """
+                        INSERT INTO mindmap_groups
+                            (id, graph_id, title, x, y, w, h, color, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (group["id"], graph["id"], group["title"], group["x"],
+                         group["y"], group["w"], group["h"], group["color"], now, now),
+                    )
             for item in cleaned:
                 self._sync_refs(connection, graph, item["id"], item["text"], existed=True)
+            return self._load(connection, graph_id)
+
+    # -- 白板：连线 / 分组 / 批量坐标 ---------------------------------------
+
+    @staticmethod
+    def _check_group(connection, graph_id, group_id):
+        if group_id in (None, ""):
+            return None
+        value = str(group_id).strip().lower()
+        row = connection.execute(
+            "SELECT id FROM mindmap_groups WHERE id = ? AND graph_id = ?",
+            (value, str(graph_id)),
+        ).fetchone()
+        if row is None:
+            raise ValueError("分组不存在或不属于这张图。")
+        return value
+
+    @staticmethod
+    def _fetch_edge(connection, graph_id, edge_id):
+        row = connection.execute(
+            "SELECT * FROM mindmap_edges WHERE id = ? AND graph_id = ?",
+            (str(edge_id), str(graph_id)),
+        ).fetchone()
+        if row is None:
+            raise MindMapNotFound("这条连线不存在或已被删除。")
+        return row
+
+    @staticmethod
+    def _fetch_group(connection, graph_id, group_id):
+        row = connection.execute(
+            "SELECT * FROM mindmap_groups WHERE id = ? AND graph_id = ?",
+            (str(group_id), str(graph_id)),
+        ).fetchone()
+        if row is None:
+            raise MindMapNotFound("这个分组不存在或已被删除。")
+        return row
+
+    def create_edge(
+        self, graph_id, *, from_id, to_id, from_side="right", to_side="left",
+        label=None, color=None, expected_rev=None,
+    ) -> dict:
+        with self.database.connect() as connection:
+            self._fetch_graph(connection, graph_id)
+            source = str(from_id or "").strip().lower()
+            target = str(to_id or "").strip().lower()
+            if not source or not target or source == target:
+                raise ValueError("连线必须连接两张不同的卡片。")
+            self._fetch_node(connection, graph_id, source)
+            self._fetch_node(connection, graph_id, target)
+            edge_id = str(uuid4())
+            now = _now()
+            self._bump(connection, graph_id, _clean_rev(expected_rev))
+            connection.execute(
+                """
+                INSERT INTO mindmap_edges
+                    (id, graph_id, from_id, to_id, from_side, to_side,
+                     label, color, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (edge_id, str(graph_id), source, target,
+                 _clean_side(from_side, "right"), _clean_side(to_side, "left"),
+                 _clean_label(label), _clean_color(color), now, now),
+            )
+            return {"edge_id": edge_id, **self._load(connection, graph_id)}
+
+    def update_edge(
+        self, graph_id, edge_id, *, expected_rev=None,
+        label=_UNSET, from_side=_UNSET, to_side=_UNSET, color=_UNSET,
+    ) -> dict:
+        with self.database.connect() as connection:
+            self._fetch_graph(connection, graph_id)
+            self._fetch_edge(connection, graph_id, edge_id)
+            changes = {}
+            if label is not _UNSET:
+                changes["label"] = _clean_label(label)
+            if from_side is not _UNSET:
+                changes["from_side"] = _clean_side(from_side, "right")
+            if to_side is not _UNSET:
+                changes["to_side"] = _clean_side(to_side, "left")
+            if color is not _UNSET:
+                changes["color"] = _clean_color(color)
+            if not changes:
+                raise ValueError("没有可更新的连线字段。")
+            self._bump(connection, graph_id, _clean_rev(expected_rev))
+            assignments = ", ".join(f"{name} = ?" for name in changes)
+            connection.execute(
+                f"UPDATE mindmap_edges SET {assignments}, updated_at = ? "
+                "WHERE id = ? AND graph_id = ?",
+                (*changes.values(), _now(), str(edge_id), str(graph_id)),
+            )
+            return self._load(connection, graph_id)
+
+    def delete_edge(self, graph_id, edge_id, *, expected_rev=None) -> dict:
+        with self.database.connect() as connection:
+            self._fetch_graph(connection, graph_id)
+            self._fetch_edge(connection, graph_id, edge_id)
+            self._bump(connection, graph_id, _clean_rev(expected_rev))
+            connection.execute(
+                "DELETE FROM mindmap_edges WHERE id = ? AND graph_id = ?",
+                (str(edge_id), str(graph_id)),
+            )
+            return self._load(connection, graph_id)
+
+    def create_group(
+        self, graph_id, *, title=None, x=0, y=0, w=320, h=220,
+        color=None, expected_rev=None,
+    ) -> dict:
+        with self.database.connect() as connection:
+            self._fetch_graph(connection, graph_id)
+            group_id = str(uuid4())
+            now = _now()
+            self._bump(connection, graph_id, _clean_rev(expected_rev))
+            connection.execute(
+                """
+                INSERT INTO mindmap_groups
+                    (id, graph_id, title, x, y, w, h, color, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (group_id, str(graph_id), _clean_title(title, "分组"),
+                 _clean_coord(x) or 0, _clean_coord(y) or 0,
+                 _clean_coord(w, minimum=160, maximum=4000) or 320,
+                 _clean_coord(h, minimum=100, maximum=4000) or 220,
+                 _clean_color(color), now, now),
+            )
+            return {"group_id": group_id, **self._load(connection, graph_id)}
+
+    def update_group(
+        self, graph_id, group_id, *, expected_rev=None,
+        title=_UNSET, x=_UNSET, y=_UNSET, w=_UNSET, h=_UNSET, color=_UNSET,
+    ) -> dict:
+        with self.database.connect() as connection:
+            self._fetch_graph(connection, graph_id)
+            self._fetch_group(connection, graph_id, group_id)
+            changes = {}
+            if title is not _UNSET:
+                changes["title"] = _clean_title(title, "分组")
+            if x is not _UNSET:
+                changes["x"] = _clean_coord(x) or 0
+            if y is not _UNSET:
+                changes["y"] = _clean_coord(y) or 0
+            if w is not _UNSET:
+                changes["w"] = _clean_coord(w, minimum=160, maximum=4000) or 320
+            if h is not _UNSET:
+                changes["h"] = _clean_coord(h, minimum=100, maximum=4000) or 220
+            if color is not _UNSET:
+                changes["color"] = _clean_color(color)
+            if not changes:
+                raise ValueError("没有可更新的分组字段。")
+            self._bump(connection, graph_id, _clean_rev(expected_rev))
+            assignments = ", ".join(f"{name} = ?" for name in changes)
+            connection.execute(
+                f"UPDATE mindmap_groups SET {assignments}, updated_at = ? "
+                "WHERE id = ? AND graph_id = ?",
+                (*changes.values(), _now(), str(group_id), str(graph_id)),
+            )
+            return self._load(connection, graph_id)
+
+    def delete_group(self, graph_id, group_id, *, expected_rev=None) -> dict:
+        with self.database.connect() as connection:
+            self._fetch_graph(connection, graph_id)
+            self._fetch_group(connection, graph_id, group_id)
+            self._bump(connection, graph_id, _clean_rev(expected_rev))
+            connection.execute(
+                "UPDATE mindmap_nodes SET group_id = NULL "
+                "WHERE graph_id = ? AND group_id = ?",
+                (str(graph_id), str(group_id)),
+            )
+            connection.execute(
+                "DELETE FROM mindmap_groups WHERE id = ? AND graph_id = ?",
+                (str(group_id), str(graph_id)),
+            )
+            return self._load(connection, graph_id)
+
+    def save_board(self, graph_id, *, nodes=None, groups=None, edges=None,
+                   expected_rev=None) -> dict:
+        """白板一次拖动 / 框选 / 组移动的批量落库（单事务，只 bump 一次 rev）。
+
+        ``edges`` 传了就整表替换，专供「树状 → 白板」时把父子关系一次性转成
+        初始连线；不传则连线原样保留。
+        """
+        if nodes is not None and not isinstance(nodes, list):
+            raise ValueError("坐标改动必须是数组。")
+        if groups is not None and not isinstance(groups, list):
+            raise ValueError("分组改动必须是数组。")
+        if edges is not None and not isinstance(edges, list):
+            raise ValueError("连线改动必须是数组。")
+        if not nodes and not groups and edges is None:
+            raise ValueError("没有可保存的画布改动。")
+        with self.database.connect() as connection:
+            self._fetch_graph(connection, graph_id)
+            self._bump(connection, graph_id, _clean_rev(expected_rev))
+            now = _now()
+            # 分组先落库：节点的 group_id 可能指向这一批里刚新建的分组。
+            for item in groups or []:
+                if not isinstance(item, dict):
+                    raise ValueError("分组改动格式不对。")
+                group_id = str(item.get("id") or "").strip().lower()
+                if not _NODE_ID.match(group_id):
+                    raise ValueError("分组 id 格式不对。")
+                changes = {}
+                for name, low, high in (
+                    ("x", None, None), ("y", None, None),
+                    ("w", 160, 4000), ("h", 100, 4000),
+                ):
+                    if name in item:
+                        changes[name] = _clean_coord(
+                            item[name], minimum=low, maximum=high
+                        ) or 0
+                if "title" in item:
+                    changes["title"] = _clean_title(item["title"], "分组")
+                if not changes:
+                    continue
+                exists = connection.execute(
+                    "SELECT 1 FROM mindmap_groups WHERE id = ? AND graph_id = ?",
+                    (group_id, str(graph_id)),
+                ).fetchone()
+                if not exists:
+                    connection.execute(
+                        """
+                        INSERT INTO mindmap_groups
+                            (id, graph_id, title, x, y, w, h, color, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (group_id, str(graph_id), changes.get("title", "分组"),
+                         changes.get("x", 0), changes.get("y", 0),
+                         changes.get("w", 320), changes.get("h", 220),
+                         None, now, now),
+                    )
+                    continue
+                assignments = ", ".join(f"{name} = ?" for name in changes)
+                connection.execute(
+                    f"UPDATE mindmap_groups SET {assignments}, updated_at = ? "
+                    "WHERE id = ? AND graph_id = ?",
+                    (*changes.values(), now, group_id, str(graph_id)),
+                )
+            for item in nodes or []:
+                if not isinstance(item, dict):
+                    raise ValueError("坐标改动格式不对。")
+                node_id = str(item.get("id") or "").strip().lower()
+                self._fetch_node(connection, graph_id, node_id)
+                changes = {}
+                for name, low, high in (
+                    ("x", None, None), ("y", None, None),
+                    ("w", 160, 560), ("h", 40, 600),
+                ):
+                    if name in item:
+                        changes[name] = _clean_coord(item[name], minimum=low, maximum=high)
+                if "group_id" in item:
+                    changes["group_id"] = self._check_group(connection, graph_id, item["group_id"])
+                if not changes:
+                    continue
+                assignments = ", ".join(f"{name} = ?" for name in changes)
+                connection.execute(
+                    f"UPDATE mindmap_nodes SET {assignments}, updated_at = ? "
+                    "WHERE id = ? AND graph_id = ?",
+                    (*changes.values(), now, node_id, str(graph_id)),
+                )
+            if edges is not None:
+                connection.execute(
+                    "DELETE FROM mindmap_edges WHERE graph_id = ?", (str(graph_id),)
+                )
+                for edge in edges:
+                    if not isinstance(edge, dict):
+                        raise ValueError("连线改动格式不对。")
+                    source = str(edge.get("from_id") or "").strip().lower()
+                    target = str(edge.get("to_id") or "").strip().lower()
+                    if not source or not target or source == target:
+                        raise ValueError("连线必须连接两张不同的卡片。")
+                    self._fetch_node(connection, graph_id, source)
+                    self._fetch_node(connection, graph_id, target)
+                    connection.execute(
+                        """
+                        INSERT INTO mindmap_edges
+                            (id, graph_id, from_id, to_id, from_side, to_side,
+                             label, color, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (str(uuid4()), str(graph_id), source, target,
+                         _clean_side(edge.get("from_side"), "right"),
+                         _clean_side(edge.get("to_side"), "left"),
+                         _clean_label(edge.get("label")),
+                         _clean_color(edge.get("color")), now, now),
+                    )
             return self._load(connection, graph_id)
 
     def export_markdown(self, graph_id: str) -> tuple[str, str]:
@@ -916,17 +1459,57 @@ class MindMapService:
 
         def walk(node: dict, depth: int) -> None:
             indent = "  " * depth
+            is_card = node.get("kind") == "CARD"
             chunks = render_text(node["text"] or "").split("\n")
-            lines.append(f"{indent}- {chunks[0]}")
+            label = "[卡片] " if is_card else ""
+            lines.append(f"{indent}- {label}{chunks[0]}")
             for extra in chunks[1:]:
                 lines.append(f"{indent}    {extra}".rstrip())
+            if is_card:
+                back = render_text(node.get("back") or "").strip()
+                if back and back != "（空节点）":
+                    for line in back.split("\n"):
+                        lines.append(f"{indent}    > 背面：{line}".rstrip())
+                if node.get("tags"):
+                    lines.append(f"{indent}    > 标签：{node['tags']}".rstrip())
             for child in children.get(node["id"], []):
                 walk(child, depth + 1)
+
+        def node_label(node: dict | None) -> str:
+            if node is None:
+                return "（已删除的卡片）"
+            first = render_text(node["text"] or "").split("\n")[0].strip()
+            first = first or "（空节点）"
+            return first[:40] + "…" if len(first) > 40 else first
 
         if not roots:
             lines.extend(["（这张导图还没有节点）", ""])
         for root in roots:
             walk(root, 0)
+
+        # 白板连线与分组不强行折成树，作为文末附录原样列出；切换回 TREE 后也保留。
+        edges = payload.get("edges") or []
+        groups = payload.get("groups") or []
+        if groups or edges:
+            lines.extend(["", "---", "", "## 白板关联", ""])
+            for group in groups:
+                members = [
+                    node_label(node)
+                    for node in nodes if node.get("group_id") == group["id"]
+                ]
+                lines.append(
+                    f"- 分组「{group['title']}」：{'、'.join(members) or '（暂无卡片）'}"
+                )
+            if edges:
+                if groups:
+                    lines.append("")
+                lines.append("连线：")
+                for edge in edges:
+                    label = f"（{edge['label']}）" if edge.get("label") else ""
+                    lines.append(
+                        f"- {node_label(by_id.get(edge['from_id']))} "
+                        f"→ {node_label(by_id.get(edge['to_id']))}{label}"
+                    )
 
         if refs:
             lines.extend(["", "---", "", "## 关联批注", ""])

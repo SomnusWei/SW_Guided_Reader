@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hmac
 import json
 import shutil
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from http.cookies import CookieError, SimpleCookie
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,8 +22,10 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from reader_service.agent_runtime import (
     PROVIDER_PRESETS,
+    ProviderBalanceService,
     ProviderFailure,
     StreamConsumerDisconnected,
+    balance_supported,
     delete_provider_credential,
     read_provider_credential,
     write_provider_credential,
@@ -115,6 +119,11 @@ _PLUGIN_ITEM = re.compile(r"^/api/plugins/([a-z][a-z0-9-]{1,31})$")
 _PLUGIN_ENABLED = re.compile(r"^/api/plugins/([a-z][a-z0-9-]{1,31})/enabled$")
 _TEXTBOOK_CHUNK = re.compile(r"^/api/library/chunk/(\d+)$")
 MAX_PLUGIN_UPLOAD = 300 * 1024 * 1024
+# 白板图片走 JSON + base64，默认 64KB 的 _read_json 上限对真实截图远远不够：
+# 一张几 MB 的 PNG 编码后就有十几 MB，会被当成「非法 JSON」丢回「图片数据不合法」。
+# 上限按各自图片字节上限 × 4/3（base64 膨胀）+ data URL 头 + JSON 开销留余量。
+MAX_MINDMAP_IMAGE_JSON = 12 * 1024 * 1024    # 插入图片：图片 ≤ 8MB
+MAX_MINDMAP_EXPORT_JSON = 40 * 1024 * 1024   # 导出白板：PNG ≤ 24MB
 
 # 自定义快捷键：动作 → 组合键字符串（如 "Ctrl+Alt+H"），空值=未绑定
 _SHORTCUT_ACTIONS = ("highlight", "underline", "note", "ask_ai", "textbox", "region", "sticky", "toggle_annotations", "toggle_notes")
@@ -253,6 +262,16 @@ _MINDMAP_BATCH = re.compile(r"^/api/mindmaps/([0-9a-f-]+)/batch$")
 _MINDMAP_REFS_STATE = re.compile(r"^/api/mindmaps/([0-9a-f-]+)/refs/state$")
 _MINDMAP_RESTORE = re.compile(r"^/api/mindmaps/([0-9a-f-]+)/restore$")
 _MINDMAP_EXPORT = re.compile(r"^/api/mindmaps/([0-9a-f-]+)/export$")
+_MINDMAP_IMAGE = re.compile(
+    r"^/api/mindmaps/images/([0-9a-f-]+\.(?:png|jpg|jpeg|gif|webp))$")
+_MINDMAP_IMAGE_UPLOAD = re.compile(r"^/api/mindmaps/([0-9a-f-]+)/images$")
+_MINDMAP_IMAGE_EXPORT = re.compile(r"^/api/mindmaps/([0-9a-f-]+)/export-image$")
+# 白板画布（迁移 36）：自由坐标 / 独立连线 / 分组
+_MINDMAP_EDGES = re.compile(r"^/api/mindmaps/([0-9a-f-]+)/edges$")
+_MINDMAP_EDGE = re.compile(r"^/api/mindmaps/([0-9a-f-]+)/edges/([0-9a-f-]+)$")
+_MINDMAP_GROUPS = re.compile(r"^/api/mindmaps/([0-9a-f-]+)/groups$")
+_MINDMAP_GROUP = re.compile(r"^/api/mindmaps/([0-9a-f-]+)/groups/([0-9a-f-]+)$")
+_MINDMAP_BOARD = re.compile(r"^/api/mindmaps/([0-9a-f-]+)/board$")
 # Anki 制卡（迁移 34）：卡片 CRUD + apkg 导出
 _ANKI_CARDS = re.compile(r"^/api/anki/cards$")
 _ANKI_CARD = re.compile(r"^/api/anki/cards/([0-9a-f-]+)$")
@@ -290,6 +309,7 @@ def handler_factory(
     plugins: PluginRegistry | None = None,
     seed_source: str | None = None,
     textbooks: TextbookService | None = None,
+    balance_service: ProviderBalanceService | None = None,
 ) -> Callable[..., BaseHTTPRequestHandler]:
     library_mounts = LibraryMount(skills.data_dir) if skills is not None else None
     static_root = Path(__file__).with_name("static")
@@ -329,6 +349,8 @@ def handler_factory(
     reader_settings = ReaderSettings(settings_root)
     # The settings route replaces the frozen config; handlers share this slot.
     sync_state = {"config": annotation_sync or AnnotationSyncConfig()}
+    # 余额查询只在服务端用本机凭据发起，前端拿不到 key；缓存按 provider 共享。
+    balances = balance_service or ProviderBalanceService()
 
     # 增量写回：备份节奏（每次打开书后首次写回备份一次）+ 500ms 防抖合并。
     sync_backup_policy = None
@@ -567,6 +589,26 @@ def handler_factory(
                     self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                     return
                 self._json(HTTPStatus.OK, result)
+                return
+            mindmap_image = _MINDMAP_IMAGE.fullmatch(parsed.path)
+            if mindmap_image:
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                target = service.paths.root / "mindmap-images" / mindmap_image.group(1)
+                if not target.is_file():
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "图片不存在。"})
+                    return
+                content = target.read_bytes()
+                content_type = {
+                    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                    ".gif": "image/gif", ".webp": "image/webp",
+                }.get(target.suffix.lower(), "application/octet-stream")
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(content)))
+                self.send_header("Cache-Control", "private, max-age=86400")
+                self.end_headers()
+                self.wfile.write(content)
                 return
             mindmap_item = _MINDMAP_ITEM.fullmatch(parsed.path)
             if mindmap_item:
@@ -872,6 +914,22 @@ def handler_factory(
                     return
                 self._json(HTTPStatus.OK, assistant.status())
                 return
+            if parsed.path == "/api/assistant/balances":
+                if not self._authorized():
+                    return
+                providers = []
+                if assistant is not None:
+                    try:
+                        providers = [
+                            item for item in (assistant.status().get("providers") or [])
+                            if isinstance(item, dict) and item.get("configured")
+                        ]
+                    except Exception:  # 余额只是装饰信息，不能拖垮状态接口
+                        logger.exception("assistant_balance_status_failed")
+                        providers = []
+                force = _first(parse_qs(parsed.query), "refresh") == "1"
+                self._json(HTTPStatus.OK, {"balances": balances.statuses(providers, force=force)})
+                return
             if parsed.path == "/api/assistant/inspection":
                 if not self._authorized():
                     return
@@ -1137,7 +1195,7 @@ def handler_factory(
                     payload = self._read_json()
                     unknown = set(payload) - {
                         "title", "scope", "book_source_revision_id",
-                        "chapter_key", "chapter_title",
+                        "chapter_key", "chapter_title", "layout_mode",
                     }
                     if unknown:
                         raise ValueError("导图包含无法识别的字段。")
@@ -1147,11 +1205,80 @@ def handler_factory(
                         book_source_revision_id=payload.get("book_source_revision_id"),
                         chapter_key=payload.get("chapter_key"),
                         chapter_title=payload.get("chapter_title"),
+                        layout_mode=payload.get("layout_mode"),
                     )
                 except (TypeError, ValueError, LookupError, MindMapConflict) as exc:
                     self._mindmap_error(exc)
                     return
                 self._json(HTTPStatus.CREATED, result)
+                return
+            mindmap_upload = _MINDMAP_IMAGE_UPLOAD.fullmatch(parsed.path)
+            if mindmap_upload:
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                try:
+                    mindmaps.get(mindmap_upload.group(1))
+                except (LookupError, ValueError):
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "导图不存在。"})
+                    return
+                try:
+                    payload = self._read_json(MAX_MINDMAP_IMAGE_JSON)
+                    raw = str(payload.get("data") or "")
+                    # 直接用原始文件名后缀：mimetypes.guess_extension("image/webp") 在部分
+                    # Python 版本返回 None，回退成 .png 会让 WebP 字节被当成 PNG 返回。
+                    suffix = os.path.splitext(str(payload.get("name") or ""))[1].lower()
+                    if suffix not in {".png", ".jpg", ".jpeg", ".gif", ".webp"}:
+                        suffix = ".png"
+                    blob = base64.b64decode(raw.split(",", 1)[-1], validate=True)
+                except (ValueError, TypeError, json.JSONDecodeError):
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": "图片数据不合法。"})
+                    return
+                if not blob or len(blob) > 8 * 1024 * 1024:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": "图片为空或超过 8MB。"})
+                    return
+                directory = service.paths.root / "mindmap-images"
+                directory.mkdir(parents=True, exist_ok=True)
+                filename = f"{uuid.uuid4()}{suffix}"
+                (directory / filename).write_bytes(blob)
+                self._json(HTTPStatus.CREATED,
+                           {"url": f"/api/mindmaps/images/{filename}"})
+                return
+            mindmap_png = _MINDMAP_IMAGE_EXPORT.fullmatch(parsed.path)
+            if mindmap_png:
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                try:
+                    mindmaps.get(mindmap_png.group(1))
+                except (LookupError, ValueError):
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "导图不存在。"})
+                    return
+                try:
+                    payload = self._read_json(MAX_MINDMAP_EXPORT_JSON)
+                    blob = base64.b64decode(
+                        str(payload.get("data") or "").split(",", 1)[-1], validate=True)
+                    filename = str(payload.get("filename") or "白板.png")
+                    if not filename.lower().endswith(".png"):
+                        filename += ".png"
+                except (ValueError, TypeError, json.JSONDecodeError):
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": "图片数据不合法。"})
+                    return
+                if not blob or len(blob) > 24 * 1024 * 1024:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": "图片为空或超过 24MB。"})
+                    return
+                try:
+                    chosen = ask_save_path(filename, title="导出白板图片")
+                except DialogUnavailable:
+                    chosen = None
+                if chosen is None:
+                    self._json(HTTPStatus.OK, {"saved": False, "cancelled": True})
+                    return
+                try:
+                    chosen.parent.mkdir(parents=True, exist_ok=True)
+                    chosen.write_bytes(blob)
+                except OSError as exc:
+                    self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+                    return
+                self._json(HTTPStatus.OK, {"saved": True, "path": str(chosen)})
                 return
             mindmap_nodes = _MINDMAP_NODES.fullmatch(parsed.path)
             if mindmap_nodes:
@@ -1161,6 +1288,8 @@ def handler_factory(
                     payload = self._read_json()
                     unknown = set(payload) - {
                         "parent_id", "after_id", "text", "color", "collapsed", "expected_rev",
+                        "kind", "back", "tags",
+                        "x", "y", "w", "h", "group_id",
                     }
                     if unknown:
                         raise ValueError("节点包含无法识别的字段。")
@@ -1171,6 +1300,14 @@ def handler_factory(
                         text=payload.get("text"),
                         color=payload.get("color"),
                         collapsed=payload.get("collapsed"),
+                        kind=payload.get("kind"),
+                        back=payload.get("back"),
+                        tags=payload.get("tags"),
+                        x=payload.get("x"),
+                        y=payload.get("y"),
+                        w=payload.get("w"),
+                        h=payload.get("h"),
+                        group_id=payload.get("group_id"),
                         expected_rev=payload.get("expected_rev"),
                     )
                 except (TypeError, ValueError, LookupError, MindMapConflict) as exc:
@@ -1204,12 +1341,88 @@ def handler_factory(
                     return
                 try:
                     payload = self._read_json(limit=4 * 1024 * 1024)
-                    unknown = set(payload) - {"nodes", "expected_rev"}
+                    unknown = set(payload) - {"nodes", "edges", "groups", "expected_rev"}
                     if unknown:
                         raise ValueError("恢复请求包含无法识别的字段。")
                     result = mindmaps.restore(
                         mindmap_restore.group(1),
                         nodes=payload.get("nodes") or [],
+                        edges=payload.get("edges"),
+                        groups=payload.get("groups"),
+                        expected_rev=payload.get("expected_rev"),
+                    )
+                except (TypeError, ValueError, LookupError, MindMapConflict) as exc:
+                    self._mindmap_error(exc)
+                    return
+                self._json(HTTPStatus.OK, result)
+                return
+            mindmap_edges = _MINDMAP_EDGES.fullmatch(parsed.path)
+            if mindmap_edges:
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                try:
+                    payload = self._read_json()
+                    unknown = set(payload) - {
+                        "from_id", "to_id", "from_side", "to_side",
+                        "label", "color", "expected_rev",
+                    }
+                    if unknown:
+                        raise ValueError("连线包含无法识别的字段。")
+                    result = mindmaps.create_edge(
+                        mindmap_edges.group(1),
+                        from_id=payload.get("from_id"),
+                        to_id=payload.get("to_id"),
+                        from_side=payload.get("from_side") or "right",
+                        to_side=payload.get("to_side") or "left",
+                        label=payload.get("label"),
+                        color=payload.get("color"),
+                        expected_rev=payload.get("expected_rev"),
+                    )
+                except (TypeError, ValueError, LookupError, MindMapConflict) as exc:
+                    self._mindmap_error(exc)
+                    return
+                self._json(HTTPStatus.CREATED, result)
+                return
+            mindmap_groups = _MINDMAP_GROUPS.fullmatch(parsed.path)
+            if mindmap_groups:
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                try:
+                    payload = self._read_json()
+                    unknown = set(payload) - {
+                        "title", "x", "y", "w", "h", "color", "expected_rev",
+                    }
+                    if unknown:
+                        raise ValueError("分组包含无法识别的字段。")
+                    result = mindmaps.create_group(
+                        mindmap_groups.group(1),
+                        title=payload.get("title"),
+                        x=payload.get("x") if payload.get("x") is not None else 0,
+                        y=payload.get("y") if payload.get("y") is not None else 0,
+                        w=payload.get("w") if payload.get("w") is not None else 320,
+                        h=payload.get("h") if payload.get("h") is not None else 220,
+                        color=payload.get("color"),
+                        expected_rev=payload.get("expected_rev"),
+                    )
+                except (TypeError, ValueError, LookupError, MindMapConflict) as exc:
+                    self._mindmap_error(exc)
+                    return
+                self._json(HTTPStatus.CREATED, result)
+                return
+            mindmap_board = _MINDMAP_BOARD.fullmatch(parsed.path)
+            if mindmap_board:
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                try:
+                    payload = self._read_json(limit=1024 * 1024)
+                    unknown = set(payload) - {"nodes", "groups", "edges", "expected_rev"}
+                    if unknown:
+                        raise ValueError("画布改动包含无法识别的字段。")
+                    result = mindmaps.save_board(
+                        mindmap_board.group(1),
+                        nodes=payload.get("nodes"),
+                        groups=payload.get("groups"),
+                        edges=payload.get("edges"),
                         expected_rev=payload.get("expected_rev"),
                     )
                 except (TypeError, ValueError, LookupError, MindMapConflict) as exc:
@@ -2435,12 +2648,14 @@ def handler_factory(
                     payload = self._read_json()
                     unknown = set(payload) - {
                         "text", "collapsed", "color", "parent_id", "after_id", "expected_rev",
+                        "back", "tags", "x", "y", "w", "h", "group_id",
                     }
                     if unknown:
                         raise ValueError("节点包含无法识别的字段。")
                     changes = {
                         key: payload[key]
-                        for key in ("text", "collapsed", "color", "parent_id", "after_id")
+                        for key in ("text", "collapsed", "color", "parent_id", "after_id",
+                                    "back", "tags", "x", "y", "w", "h", "group_id")
                         if key in payload
                     }
                     result = mindmaps.update_node(
@@ -2462,18 +2677,72 @@ def handler_factory(
                     payload = self._read_json()
                     unknown = set(payload) - {
                         "title", "scope", "book_source_revision_id",
-                        "chapter_key", "chapter_title", "expected_rev",
+                        "chapter_key", "chapter_title", "layout_mode", "expected_rev",
                     }
                     if unknown:
                         raise ValueError("导图包含无法识别的字段。")
                     changes = {
                         key: payload[key]
                         for key in ("title", "scope", "book_source_revision_id",
-                                    "chapter_key", "chapter_title")
+                                    "chapter_key", "chapter_title", "layout_mode")
                         if key in payload
                     }
                     result = mindmaps.update(
                         mindmap_item.group(1),
+                        expected_rev=payload.get("expected_rev"),
+                        **changes,
+                    )
+                except (TypeError, ValueError, LookupError, MindMapConflict) as exc:
+                    self._mindmap_error(exc)
+                    return
+                self._json(HTTPStatus.OK, result)
+                return
+            mindmap_edge = _MINDMAP_EDGE.fullmatch(parsed.path)
+            if mindmap_edge:
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                try:
+                    payload = self._read_json()
+                    unknown = set(payload) - {
+                        "label", "from_side", "to_side", "color", "expected_rev",
+                    }
+                    if unknown:
+                        raise ValueError("连线包含无法识别的字段。")
+                    changes = {
+                        key: payload[key]
+                        for key in ("label", "from_side", "to_side", "color")
+                        if key in payload
+                    }
+                    result = mindmaps.update_edge(
+                        mindmap_edge.group(1),
+                        mindmap_edge.group(2),
+                        expected_rev=payload.get("expected_rev"),
+                        **changes,
+                    )
+                except (TypeError, ValueError, LookupError, MindMapConflict) as exc:
+                    self._mindmap_error(exc)
+                    return
+                self._json(HTTPStatus.OK, result)
+                return
+            mindmap_group = _MINDMAP_GROUP.fullmatch(parsed.path)
+            if mindmap_group:
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                try:
+                    payload = self._read_json()
+                    unknown = set(payload) - {
+                        "title", "x", "y", "w", "h", "color", "expected_rev",
+                    }
+                    if unknown:
+                        raise ValueError("分组包含无法识别的字段。")
+                    changes = {
+                        key: payload[key]
+                        for key in ("title", "x", "y", "w", "h", "color")
+                        if key in payload
+                    }
+                    result = mindmaps.update_group(
+                        mindmap_group.group(1),
+                        mindmap_group.group(2),
                         expected_rev=payload.get("expected_rev"),
                         **changes,
                     )
@@ -2588,6 +2857,40 @@ def handler_factory(
                     result = mindmaps.delete_node(
                         mindmap_node.group(1),
                         mindmap_node.group(2),
+                        expected_rev=int(expected) if expected else None,
+                    )
+                except (TypeError, ValueError, LookupError, MindMapConflict) as exc:
+                    self._mindmap_error(exc)
+                    return
+                self._json(HTTPStatus.OK, result)
+                return
+            mindmap_edge = _MINDMAP_EDGE.fullmatch(parsed.path)
+            if mindmap_edge:
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                params = parse_qs(parsed.query, keep_blank_values=True)
+                try:
+                    expected = _first(params, "expected_rev")
+                    result = mindmaps.delete_edge(
+                        mindmap_edge.group(1),
+                        mindmap_edge.group(2),
+                        expected_rev=int(expected) if expected else None,
+                    )
+                except (TypeError, ValueError, LookupError, MindMapConflict) as exc:
+                    self._mindmap_error(exc)
+                    return
+                self._json(HTTPStatus.OK, result)
+                return
+            mindmap_group = _MINDMAP_GROUP.fullmatch(parsed.path)
+            if mindmap_group:
+                if not self._authorized() or not self._mindmaps_ready():
+                    return
+                params = parse_qs(parsed.query, keep_blank_values=True)
+                try:
+                    expected = _first(params, "expected_rev")
+                    result = mindmaps.delete_group(
+                        mindmap_group.group(1),
+                        mindmap_group.group(2),
                         expected_rev=int(expected) if expected else None,
                     )
                 except (TypeError, ValueError, LookupError, MindMapConflict) as exc:
@@ -3384,6 +3687,7 @@ def provider_catalog() -> list[dict]:
             "default_model": preset["default_model"],
             "credential_target": preset["credential_target"],
             "configured": configured,
+            "balance_supported": balance_supported(name),
         })
     return catalog
 

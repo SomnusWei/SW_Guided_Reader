@@ -42,17 +42,27 @@ try {
   if (viewportWidth <= 960) {
     assert.equal(await page.locator('#reader-more-toggle').isVisible(), true,
       'narrow Reader must expose the more-tools control');
-    assert.equal(await page.locator('#zoom-out').isVisible(), false,
-      'narrow Reader must keep Zoom collapsed initially');
-    await page.locator('#reader-more-toggle').click();
-    assert.equal(await page.locator('#zoom-out').isVisible(), true,
-      'narrow Reader more-tools menu must expose Zoom');
-    await page.locator('#reader-more-toggle').click();
   } else {
     assert.equal(await page.locator('#reader-more-toggle').isVisible(), false,
       'wide Reader must keep the accepted direct toolbar controls');
-    assert.equal(await page.locator('#zoom-out').isVisible(), true,
-      'wide Reader must expose Zoom directly');
+  }
+  // 缩放百分比与设置已从可折叠的「更多」菜单中独立出来：任何窗口宽度 / 系统显示缩放下
+  // 都必须可见且完整落在视口内，不能被折叠隐藏，也不能被工具栏溢出裁掉。
+  assert.equal(await page.locator('#zoom-value').isVisible(), true,
+    'Zoom percentage must stay visible at every Reader width');
+  assert.equal(await page.locator('#reader-settings').isVisible(), true,
+    'Settings button must stay visible at every Reader width');
+  const toolbarEdges = await page.evaluate(() => {
+    const vw = document.documentElement.clientWidth;
+    const edge = (id) => {
+      const r = document.getElementById(id).getBoundingClientRect();
+      return { left: r.left, right: r.right, width: r.width, vw };
+    };
+    return { zoom: edge('zoom-value'), settings: edge('reader-settings') };
+  });
+  for (const [name, box] of Object.entries(toolbarEdges)) {
+    assert.ok(box.width > 0 && box.left >= 0 && box.right <= box.vw + 1,
+      `${name} must stay inside the viewport (${JSON.stringify(box)})`);
   }
 
   const fixture = await page.evaluate(async ({resizeOnly, functionalSmoke}) => {

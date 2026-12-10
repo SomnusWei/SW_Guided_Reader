@@ -60,7 +60,7 @@
 <script>
 (() => {
   const BAND = 46;
-  const state = { height: window.innerHeight || 1, width: window.innerWidth || 1, grab: 56, y: 0, ready: false };
+  const state = { height: window.innerHeight || 1, width: window.innerWidth || 1, grab: 56, grabLeft: 0, y: 0, ready: false };
   const band = document.getElementById("band");
   const rail = document.getElementById("rail");
   const knob = document.getElementById("knob");
@@ -73,8 +73,10 @@
   function paint() {
     band.style.top = `${state.y}px`;
     knob.style.top = `${state.y - 16}px`;
-    knob.style.left = `${Math.max(2, state.grab / 2 - 13)}px`;
-    rail.style.left = `${Math.max(2, state.grab / 2 - 1)}px`;
+    // 滑块画在整块 iframe 里，横向位置取宿主捕获条的真实偏移（贴 PDF 纸边）
+    const railX = Math.max(2, Math.min(state.width - 2, state.grabLeft + state.grab / 2 - 1));
+    knob.style.left = `${Math.max(2, Math.min(state.width - 26, railX - 13))}px`;
+    rail.style.left = `${railX}px`;
   }
 
   function tell() {
@@ -103,6 +105,7 @@
       state.height = nextHeight;
       state.width = Number(data.width) > 0 ? Number(data.width) : state.width;
       if (Number(data.grab) > 0) state.grab = Number(data.grab);
+      if (Number.isFinite(Number(data.grabLeft))) state.grabLeft = Number(data.grabLeft);
       if (data.theme) setTheme(data.theme);
       state.ready = true;
       setY(state.ready && state.y ? ratio * state.height : nextHeight * 0.45, { from: "host" });

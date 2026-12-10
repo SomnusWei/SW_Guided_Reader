@@ -1,5 +1,5 @@
 import {createScreens, createChapterEntry, createAssistantModelMenu, createMessageRail, header, action,
-  providerDisplayName, providerOptionLabel, PROVIDER_NAMES} from "/screens.js";
+  providerDisplayName, providerOptionLabel, balanceOptionText, PROVIDER_NAMES} from "/screens.js";
 import { streamAssistantResponse } from "/assistant-stream.js";
 import * as pdfjsLib from "/vendor/pdf.mjs";
 import {
@@ -29,6 +29,8 @@ import { createPluginHost } from "/plugin-host.js";
 import { createPluginOverlayHost } from "/plugin-overlay.js";
 import { createThemeController } from "/theme.js";
 import { createOnboarding } from "/onboarding.js";
+import { readLayout, writeLayout, LAYOUT_EVENT, isFloatLayout, isLeftDock } from "/assistant-layout.js";
+import { createCardMapPanel } from "/cardmap-panel.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/pdf.worker.mjs";
 const pdfSession = createPdfSession(options => pdfjsLib.getDocument(options));
@@ -38,11 +40,20 @@ const elements = Object.fromEntries(
     .map((id) => [id, document.getElementById(id)]),
 );
 
-const assistantModelMenu = createAssistantModelMenu(elements["assistant-model"]);
+// 余额表在模块顶层单独持有：createAssistantModelMenu 会立刻 sync 一次，
+// 此时 state 还没初始化，不能直接在 getter 里读 state。
+let assistantBalances = {};
+const assistantModelMenu = createAssistantModelMenu(
+  elements["assistant-model"], (provider) => assistantBalances[provider],
+);
 let assistantProviderOptionKey = "";
 const assistantNavigator = createAssistantNavigator(elements["assistant-panel"], (...args) => focusAssistant(...args));
 createMessageRail(elements['assistant-turns']);
 const modelControl = document.querySelector('.assistant-model-control');
+const assistantBalanceLabel = document.getElementById("assistant-balance");
+const assistantBalanceRefresh = document.getElementById("assistant-balance-refresh");
+const assistantPinButton = document.getElementById("assistant-panel-pin");
+const assistantDragHead = document.getElementById("assistant-drag-head");
 
 const query = new URLSearchParams(location.search);
 const launchToken = query.get("token") || sessionStorage.getItem("reader-token") || "";
@@ -1906,22 +1917,24 @@ function schedulePreparationPriority(first, last) {
   }, 180);
 }
 
-async function refreshAssistantStatus() {
+async function refreshAssistantStatus({ forceBalances = false } = {}) {
   clearTimeout(state.assistantStatusTimer);
   try {
     const status = await api("/api/assistant/status");
     state.assistantStatusAvailable = true;
     state.assistantProviderStatuses = Array.isArray(status.providers) ? status.providers : [];
     if (!state.assistantModelSelectionInitialized) {
-      const fallback = state.assistantProviderStatuses.find(providerSelectable)?.provider
+      const fallback = state.assistantProviderStatuses.find((item) => item.configured)?.provider
+        || state.assistantProviderStatuses.find(providerSelectable)?.provider
         || state.assistantProviderStatuses[0]?.provider || "deepseek";
       state.assistantActiveProvider = status.active_provider || status.provider || fallback;
       state.assistantModelSelectionInitialized = true;
     }
     applySelectedProviderStatus();
+    void refreshAssistantBalances(forceBalances);
     if (state.assistantCooling) {
       state.assistantStatusTimer = setTimeout(
-        refreshAssistantStatus,
+        () => refreshAssistantStatus(),
         Math.max(1000, (Number(status.retry_after_seconds || 1) + 0.25) * 1000),
       );
     }
@@ -1981,41 +1994,88 @@ function providerOffTitle(status) {
 function renderProviderOptions() {
   const select = elements["assistant-model"];
   const statuses = state.assistantProviderStatuses;
-  if (!select || !statuses.length) return;
-  const key = statuses.map(
+  if (!select) return;
+  // 只列出已经配置 API Key 且配置有效的模型，没配 key 的厂商不显示。
+  const visible = statuses.filter((provider) => provider.configured);
+  const key = visible.map(
     (provider) => `${provider.provider}|${provider.display_name || ""}|${provider.model || ""}`
   ).join(";");
   if (key !== assistantProviderOptionKey) {
-    const known = statuses.some((provider) => provider.provider === state.assistantActiveProvider);
-    if (!known) {
-      const fallback = statuses.find(providerSelectable) || statuses[0];
+    if (!visible.some((provider) => provider.provider === state.assistantActiveProvider)) {
+      const fallback = visible.find(providerSelectable) || visible[0];
       if (fallback) state.assistantActiveProvider = fallback.provider;
     }
-    select.replaceChildren(...statuses.map((status) => {
-      const option = document.createElement("option");
-      option.value = status.provider;
-      option.textContent = providerOptionLabel(status);
-      if (status.ai_off_reason) option.title = providerOffTitle(status);
-      return option;
-    }));
+    if (visible.length) {
+      select.replaceChildren(...visible.map((status) => {
+        const option = document.createElement("option");
+        option.value = status.provider;
+        option.textContent = providerOptionLabel(status);
+        if (status.ai_off_reason) option.title = providerOffTitle(status);
+        return option;
+      }));
+    } else {
+      const empty = document.createElement("option");
+      empty.value = "";
+      empty.textContent = "未配置 API Key";
+      empty.disabled = true;
+      empty.title = "请先在「设置 → AI 设置 → AI 模型密钥」里保存 API Key";
+      select.replaceChildren(empty);
+    }
     assistantProviderOptionKey = key;
   }
-  select.value = state.assistantActiveProvider;
+  if (visible.length) select.value = state.assistantActiveProvider;
 }
 
 function syncModelSelector() {
   renderProviderOptions();
-  elements["assistant-model"].value = state.assistantActiveProvider;
+  const configured = state.assistantProviderStatuses.some(
+    (provider) => provider.configured && provider.provider === state.assistantActiveProvider,
+  );
+  if (configured) elements["assistant-model"].value = state.assistantActiveProvider;
   elements["assistant-model"].closest('.assistant-model').dataset.shortName =
     providerDisplayName(state.assistantActiveProvider, selectedProviderStatus());
   const rootLocked = Boolean(state.assistantState.current) && !state.assistantDraft;
-  elements["assistant-model"].disabled = rootLocked || state.assistantPending;
+  elements["assistant-model"].disabled = rootLocked || state.assistantPending || !configured;
   elements["assistant-model-lock"].hidden = !rootLocked;
   elements["assistant-model"].title = rootLocked
     ? "当前解释树已固定使用此模型；从教材新选区开始时可重新选择"
-    : "选择下一条新解释使用的模型";
-  assistantModelMenu.sync();
+    : configured ? "选择下一条新解释使用的模型" : "请先配置至少一个模型的 API Key";
+  syncBalanceLabels();
   syncFirstTurnEligibility();
+}
+
+function syncBalanceLabels() {
+  const configured = state.assistantProviderStatuses.some((provider) => provider.configured);
+  if (assistantBalanceLabel) {
+    assistantBalanceLabel.hidden = !configured;
+    const info = assistantBalances[state.assistantActiveProvider];
+    assistantBalanceLabel.textContent = balanceOptionText(info);
+    assistantBalanceLabel.title = info?.error
+      ? `余额查询未完成：${info.error}${info.checked_at
+        ? ` · ${new Date(info.checked_at * 1000).toLocaleTimeString()}` : ""}`
+      : "根据已配置的 API Key 查询账户余额";
+  }
+  if (assistantBalanceRefresh) {
+    assistantBalanceRefresh.hidden = !configured;
+    assistantBalanceRefresh.disabled = !configured;
+  }
+  assistantModelMenu.sync();
+}
+
+async function refreshAssistantBalances(force = false) {
+  if (!state.assistantProviderStatuses.some((provider) => provider.configured)) {
+    assistantBalances = {};
+    syncBalanceLabels();
+    return;
+  }
+  try {
+    const payload = await api(`/api/assistant/balances${force ? "?refresh=1" : ""}`);
+    assistantBalances = payload?.balances && typeof payload.balances === "object"
+      ? payload.balances : {};
+  } catch (_error) {
+    // 保留上一次结果：一次网络抖动不该把整块 UI 变成错误态。
+  }
+  syncBalanceLabels();
 }
 
 function applySelectedProviderStatus() {
@@ -2623,15 +2683,31 @@ function claimRightDock(owner) {
   else if (owner === "ai" && elements.reader.clientWidth <= 900) setNotesPanelOpen(false);
 }
 
-function setAssistantPanelOpen(open, { focusViewer = false, overlay = false } = {}) {
-  const previousDock = elements.reader.classList.contains("assistant-dock-open");
-  if (open) claimRightDock("ai");
-  if (!open && state.assistantExpanded) setAssistantExpanded(false, { animate: false });
-  elements["assistant-panel"].hidden = !open;
-  const overlayOpen = open && overlay && elements.reader.clientWidth <= 850 && !elements.reader.classList.contains("portrait-mode");
-  elements.reader.classList.toggle("assistant-dock-open", open && !overlayOpen);
-  if (open && !overlayOpen) applyAssistantDockWidth(state.assistantDockWidth);
+// 布局类集中在这里：停靠（左/右）与悬浮互斥，切换设置时只重跑这一处。
+function applyAssistantLayoutClasses(open, overlayOpen = false) {
+  const layout = readLayout();
+  const floating = isFloatLayout(layout);
+  const dockOpen = open && !floating && !overlayOpen;
+  elements.reader.classList.toggle("assistant-dock-open", dockOpen);
+  elements.reader.classList.toggle("assistant-dock-left", dockOpen && isLeftDock(layout));
+  elements.reader.classList.toggle("assistant-float-mode", open && floating);
   elements["assistant-panel"].classList.toggle("assistant-overlay-open", overlayOpen);
+  return { layout, floating, dockOpen };
+}
+
+function setAssistantPanelOpen(open, { focusViewer = false, overlay = false, reapply = false } = {}) {
+  const previousDock = elements.reader.classList.contains("assistant-dock-open");
+  const layout = readLayout();
+  const floating = isFloatLayout(layout);
+  if (open && !reapply && !floating) claimRightDock("ai");
+  if ((!open || floating) && state.assistantExpanded) setAssistantExpanded(false, { animate: false });
+  elements["assistant-panel"].hidden = !open;
+  const overlayOpen = !floating && open && overlay && elements.reader.clientWidth <= 850
+    && !elements.reader.classList.contains("portrait-mode");
+  const { dockOpen } = applyAssistantLayoutClasses(open, overlayOpen);
+  if (open && floating) applyAssistantFloatGeometry(layout);
+  else clearAssistantFloatStyles();
+  if (dockOpen) applyAssistantDockWidth(state.assistantDockWidth);
   elements["assistant-toggle"].setAttribute("aria-expanded", String(open));
   renderAssistantViewportMode();
   hideAssistantAnswerActions(true);
@@ -2641,11 +2717,13 @@ function setAssistantPanelOpen(open, { focusViewer = false, overlay = false } = 
 }
 
 function updateAssistantDockFromPointer(clientX) {
-  applyAssistantDockWidth(elements.reader.getBoundingClientRect().right - clientX);
+  const rect = elements.reader.getBoundingClientRect();
+  const width = isLeftDock(readLayout()) ? clientX - rect.left : rect.right - clientX;
+  applyAssistantDockWidth(width);
 }
 
 function beginAssistantResize(event) {
-  if (event.button !== 0 || state.assistantExpanded) return;
+  if (event.button !== 0 || state.assistantExpanded || isFloatLayout(readLayout())) return;
   event.preventDefault();
   event.stopPropagation();
   elements["assistant-panel"].classList.add("resizing");
@@ -4575,6 +4653,7 @@ async function saveAnnotation(body = null, kind = "HIGHLIGHT", colorOverride = n
     announce(payload.annotation.body ? "笔记已保存。"
       : kind === "UNDERLINE" ? "下划线已保存。" : "高亮已保存。");
     state.annotationPanel?.upsert(payload.annotation);
+    return payload.annotation;
   } catch (_error) {
     if (currentReader()) announce("标记未保存，请稍后重试。", true);
   } finally {
@@ -4951,6 +5030,152 @@ elements["notes-panel-pin"]?.addEventListener("click", () => {
 setupNotesDrag();
 setupNotesResize();
 
+/* ---------- 问 AI 悬浮模式：拖动 / 缩放 / 置顶，几何记忆在 assistant-layout ---------- */
+
+const ASSISTANT_FLOAT_MIN_W = 360;
+const ASSISTANT_FLOAT_MIN_H = 280;
+
+function clearAssistantFloatStyles() {
+  const panel = elements["assistant-panel"];
+  for (const prop of ["left", "top", "width", "height", "right", "bottom"]) {
+    panel.style.removeProperty(prop);
+  }
+  panel.classList.remove("pinned");
+}
+
+function applyAssistantFloatGeometry(layout = readLayout()) {
+  const panel = elements["assistant-panel"];
+  const vw = document.documentElement.clientWidth;
+  const vh = document.documentElement.clientHeight;
+  const geom = layout.geometry || {};
+  const width = clampFloat(
+    Number(geom.width) || 480, ASSISTANT_FLOAT_MIN_W,
+    Math.max(ASSISTANT_FLOAT_MIN_W, vw - 24),
+  );
+  const height = clampFloat(
+    Number(geom.height) || 620, ASSISTANT_FLOAT_MIN_H,
+    Math.max(ASSISTANT_FLOAT_MIN_H, vh - 24),
+  );
+  let left = Number(geom.left);
+  let top = Number(geom.top);
+  if (!Number.isFinite(left) || left < 8 || left + width > vw - 8) left = Math.max(8, vw - width - 28);
+  if (!Number.isFinite(top) || top < 8 || top + height > vh - 8) top = 84;
+  panel.style.width = `${Math.round(width)}px`;
+  panel.style.height = `${Math.round(height)}px`;
+  panel.style.left = `${Math.round(left)}px`;
+  panel.style.top = `${Math.round(top)}px`;
+  panel.style.right = "auto";
+  panel.style.bottom = "auto";
+  panel.classList.toggle("pinned", Boolean(layout.pinned));
+  assistantPinButton?.setAttribute("aria-pressed", String(Boolean(layout.pinned)));
+}
+
+function saveAssistantFloatGeometry() {
+  const panel = elements["assistant-panel"];
+  writeLayout({
+    geometry: {
+      left: panel.offsetLeft, top: panel.offsetTop,
+      width: panel.offsetWidth, height: panel.offsetHeight,
+    },
+    pinned: panel.classList.contains("pinned"),
+  }, { silent: true });
+}
+
+function setupAssistantFloatDrag() {
+  const head = assistantDragHead;
+  const panel = elements["assistant-panel"];
+  if (!head || !panel || head.dataset.floatDragBound) return;
+  head.dataset.floatDragBound = "1";
+  head.addEventListener("pointerdown", (event) => {
+    if (!isFloatLayout(readLayout()) || event.button !== 0) return;
+    if (event.target.closest("button, select, input, textarea, label, a, .assistant-model-menu")) return;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const startLeft = panel.offsetLeft;
+    const startTop = panel.offsetTop;
+    head.setPointerCapture(event.pointerId);
+    const onMove = (move) => {
+      const vw = document.documentElement.clientWidth;
+      const vh = document.documentElement.clientHeight;
+      const left = clampFloat(startLeft + move.clientX - startX, 8 - panel.offsetWidth + 80, vw - 80);
+      const top = clampFloat(startTop + move.clientY - startY, 4, vh - 40);
+      panel.style.left = `${Math.round(left)}px`;
+      panel.style.top = `${Math.round(top)}px`;
+    };
+    const onUp = () => {
+      head.removeEventListener("pointermove", onMove);
+      head.removeEventListener("pointerup", onUp);
+      head.removeEventListener("pointercancel", onUp);
+      saveAssistantFloatGeometry();
+    };
+    head.addEventListener("pointermove", onMove);
+    head.addEventListener("pointerup", onUp);
+    head.addEventListener("pointercancel", onUp);
+    event.preventDefault();
+  });
+}
+
+function setupAssistantFloatResize() {
+  const panel = elements["assistant-panel"];
+  if (!panel || panel.dataset.floatResizeBound) return;
+  panel.dataset.floatResizeBound = "1";
+  for (const handle of panel.querySelectorAll(".assistant-float-rz")) {
+    handle.addEventListener("pointerdown", (event) => {
+      if (!isFloatLayout(readLayout()) || event.button !== 0) return;
+      const dir = handle.dataset.dir;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const start = {
+        left: panel.offsetLeft, top: panel.offsetTop,
+        width: panel.offsetWidth, height: panel.offsetHeight,
+      };
+      handle.setPointerCapture(event.pointerId);
+      const vw = document.documentElement.clientWidth;
+      const vh = document.documentElement.clientHeight;
+      const onMove = (move) => {
+        const dx = move.clientX - startX;
+        const dy = move.clientY - startY;
+        let { left, top, width, height } = start;
+        if (dir.includes("e")) width = clampFloat(start.width + dx, ASSISTANT_FLOAT_MIN_W, vw - start.left - 8);
+        if (dir.includes("s")) height = clampFloat(start.height + dy, ASSISTANT_FLOAT_MIN_H, vh - start.top - 8);
+        if (dir.includes("w")) {
+          width = clampFloat(start.width - dx, ASSISTANT_FLOAT_MIN_W, start.left + start.width - 8);
+          left = start.left + start.width - width;
+        }
+        if (dir.includes("n")) {
+          height = clampFloat(start.height - dy, ASSISTANT_FLOAT_MIN_H, start.top + start.height - 8);
+          top = start.top + start.height - height;
+        }
+        panel.style.left = `${Math.round(left)}px`;
+        panel.style.top = `${Math.round(top)}px`;
+        panel.style.width = `${Math.round(width)}px`;
+        panel.style.height = `${Math.round(height)}px`;
+      };
+      const onUp = () => {
+        handle.removeEventListener("pointermove", onMove);
+        handle.removeEventListener("pointerup", onUp);
+        handle.removeEventListener("pointercancel", onUp);
+        saveAssistantFloatGeometry();
+      };
+      handle.addEventListener("pointermove", onMove);
+      handle.addEventListener("pointerup", onUp);
+      handle.addEventListener("pointercancel", onUp);
+      event.preventDefault();
+      event.stopPropagation();
+    });
+  }
+}
+
+assistantPinButton?.addEventListener("click", () => {
+  const panel = elements["assistant-panel"];
+  const pinned = !panel.classList.contains("pinned");
+  panel.classList.toggle("pinned", pinned);
+  assistantPinButton.setAttribute("aria-pressed", String(pinned));
+  writeLayout({ pinned }, { silent: true });
+});
+setupAssistantFloatDrag();
+setupAssistantFloatResize();
+
 elements["notes-toggle"].addEventListener("click", () => {
   setNotesPanelOpen(elements["notes-panel"].hidden);
 });
@@ -5014,6 +5239,104 @@ pluginBridge.pushTheme = (theme) => pluginHost.pushTheme(theme);
 pluginBridge.openWindow = (id) => pluginHost.openWindow(id);
 pluginHost.bind();
 pluginHost.refresh();
+
+// 卡片导图：非模态面板 + 选区一键成卡。导图插件页通过 lt-cardmap-add 收卡片，
+// 宿主负责先落一条高亮批注（原文留痕 + 回源锚点），再把批注 id 推给面板。
+// 面板右上角只保留「置顶 / 左右分屏 / 关闭」三个按钮，独立窗口入口在「···」菜单里。
+const cardmapPanel = createCardMapPanel({
+  dialog: document.getElementById("plugin-dialog"),
+});
+
+function openCardMapPanel() {
+  if (cardmapPanel.isOpen()) return;
+  pluginHost.openPanel("mindmap");
+  cardmapPanel.apply();
+  announce("卡片导图已打开：选中文字后点「加入卡片导图」或按 Alt+C。");
+}
+
+async function addSelectionToCardMap() {
+  const selection = currentPluginSelection();
+  if (!selection.text || !selection.revisionId) {
+    announce("请先选中一段文字。", true);
+    return;
+  }
+  if (!cardmapPanel.isOpen()) openCardMapPanel();
+  try {
+    const annotation = await saveAnnotation();
+    deliverCardToPanel({
+      type: "lt-cardmap-add",
+      annotation: annotation || null,
+      quote: selection.text,
+      page: selection.page,
+      bookTitle: selection.bookTitle,
+      revisionId: selection.revisionId,
+    });
+  } catch (error) {
+    announce(`加入卡片失败：${error?.message || "未知错误"}`, true);
+  }
+}
+
+// 面板首次打开时 iframe 还在加载，直接 postMessage 会丢。插件页加载完会发
+// lt-cardmap-ready，收到后再把暂存的卡片送过去；已加载时直接发。
+let pendingCardPayload = null;
+function deliverCardToPanel(payload) {
+  if (!pluginHost.isPanelOpen()) return;
+  pendingCardPayload = { payload, at: Date.now() };
+  const frame = document.getElementById("plugin-frame");
+  // iframe 还停在 about:blank 时 readyState 也会是 complete，必须同时确认已经
+  // 换到导图插件页，否则这张卡会发进空文档里被丢掉。
+  if (frame?.dataset.plugin === "mindmap"
+      && frame.contentDocument?.readyState === "complete"
+      && pluginHost.sendToPlugin(payload)) {
+    pendingCardPayload = null;
+  }
+}
+window.addEventListener("message", (event) => {
+  if (event.data?.type !== "lt-cardmap-ready") return;
+  const pending = pendingCardPayload;
+  pendingCardPayload = null;
+  if (!pending || Date.now() - pending.at > 15000) return;
+  if (pluginHost.isPanelOpen()) pluginHost.sendToPlugin(pending.payload);
+});
+
+const cardMapMenuButton = document.createElement("button");
+cardMapMenuButton.type = "button";
+// 与 plugin-host.js 注入的「Anki 制卡」等 window 插件入口共用同一条 CSS 规则
+// （styles.css 的 .plugin-menu-entry, .cardmap-menu-entry），否则「卡片导图」
+// 会被挤进 32px 方盒里竖排成两行。
+// 注意：不能用 plugin-menu-entry 这个类名本身——renderMenuEntries() 刷新时会
+// querySelectorAll("button.plugin-menu-entry") 全部移除再重建，会误删本按钮。
+cardMapMenuButton.className = "marks-toggle cardmap-menu-entry";
+cardMapMenuButton.dataset.cardmapEntry = "true";
+cardMapMenuButton.textContent = "卡片导图";
+cardMapMenuButton.title = "打开与原文同屏的卡片导图（Alt+M）";
+cardMapMenuButton.addEventListener("click", () => {
+  document.getElementById("reader-more")?.classList.remove("open");
+  openCardMapPanel();
+});
+document.getElementById("reader-more-menu")?.prepend(cardMapMenuButton);
+
+const cardMapSelectionButton = document.createElement("button");
+cardMapSelectionButton.type = "button";
+cardMapSelectionButton.textContent = "加入卡片导图";
+cardMapSelectionButton.title = "把所选文字做成卡片并放进导图（Alt+C）";
+cardMapSelectionButton.addEventListener("click", () => { void addSelectionToCardMap(); });
+// 放进 flex 行内、紧挨「高亮」之前；直接 append 到外层会掉到行外看不见。
+document.querySelector("#selection-actions .selection-action-row")
+  ?.insertBefore(cardMapSelectionButton, document.getElementById("save-highlight"));
+
+window.addEventListener("keydown", (event) => {
+  if (!event.altKey || event.ctrlKey || event.metaKey) return;
+  const key = event.key.toLowerCase();
+  if (key === "m") {
+    event.preventDefault();
+    if (cardmapPanel.isOpen()) pluginHost.close();
+    else openCardMapPanel();
+  } else if (key === "c") {
+    event.preventDefault();
+    void addSelectionToCardMap();
+  }
+});
 pluginOverlayHost.refresh();
 window.pluginOverlayHost = pluginOverlayHost;
 window.pluginHost = pluginHost;
@@ -5027,6 +5350,7 @@ elements["assistant-toggle"].addEventListener("click", () => {
   }
 });
 elements["assistant-expand"].addEventListener("click", () => {
+  if (isFloatLayout(readLayout())) return;
   setAssistantExpanded(!state.assistantExpanded);
 });
 elements["assistant-resize-handle"].addEventListener("pointerdown", beginAssistantResize);
@@ -5034,11 +5358,12 @@ elements["assistant-resize-handle"].addEventListener("pointermove", continueAssi
 elements["assistant-resize-handle"].addEventListener("pointerup", finishAssistantResize);
 elements["assistant-resize-handle"].addEventListener("pointercancel", finishAssistantResize);
 elements["assistant-resize-handle"].addEventListener("keydown", (event) => {
-  if (state.assistantExpanded) return;
+  if (state.assistantExpanded || isFloatLayout(readLayout())) return;
   const { minimum, maximum } = assistantDockLimits();
+  const left = isLeftDock(readLayout());
   let width = state.assistantDockWidth;
-  if (event.key === "ArrowLeft") width += 16;
-  else if (event.key === "ArrowRight") width -= 16;
+  if (event.key === "ArrowLeft") width += left ? -16 : 16;
+  else if (event.key === "ArrowRight") width += left ? 16 : -16;
   else if (event.key === "Home") width = minimum;
   else if (event.key === "End") width = maximum;
   else return;
@@ -5056,6 +5381,14 @@ elements["assistant-model"].addEventListener("change", () => {
   if (state.assistantDraft) renderAssistantDraft();
   else resetAssistantPanel();
   refreshAssistantStatus();
+});
+assistantBalanceRefresh?.addEventListener("click", () => void refreshAssistantBalances(true));
+window.addEventListener("assistant-keys-changed", () => {
+  void refreshAssistantStatus({ forceBalances: true });
+});
+window.addEventListener(LAYOUT_EVENT, () => {
+  const open = !elements["assistant-panel"].hidden;
+  setAssistantPanelOpen(open, { reapply: true });
 });
 elements["assistant-first-turn"].addEventListener("submit", (event) => {
   event.preventDefault();
@@ -5361,9 +5694,9 @@ function changePortraitLayout(enabled, pinned = null) {
   if (pinned === null && !elements["outline-panel"].hidden) closeDirectory();
   elements.reader.classList.toggle("portrait-mode", enabled);
   if (pinned !== null) elements.reader.classList.toggle("portrait-directory-pinned", pinned);
-  if (enabled && !elements["assistant-panel"].hidden) {
-    elements["assistant-panel"].classList.remove("assistant-overlay-open");
-    elements.reader.classList.add("assistant-dock-open");
+  if (!elements["assistant-panel"].hidden) {
+    // 竖排布局切换时重新套用当前模式，避免竖排固定把面板塞进底部一行。
+    setAssistantPanelOpen(true, { reapply: true });
   }
   applyAssistantDockWidth(state.assistantDockWidth);
   evaluateDirectoryMode();
