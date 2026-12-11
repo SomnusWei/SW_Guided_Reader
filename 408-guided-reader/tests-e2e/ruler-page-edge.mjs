@@ -102,22 +102,41 @@ try {
   await page.waitForTimeout(250);
 
   const frame = page.frameLocator('iframe.plugin-overlay-frame');
-  const left = await measure(page);
-  assert.equal(left.grab.side, 'left', '默认贴左边');
-  assert.ok(Math.abs(left.grab.right - left.page.left) <= 2,
-    `左侧 56px 拖动条应整条落在纸边外：条右=${left.grab.right}, 纸左=${left.page.left}`);
-  const knobLeft = await frame.locator('#knob').boundingBox();
-  const knobCenterLeft = knobLeft.x + knobLeft.width / 2;
-  assert.ok(knobCenterLeft < left.page.left && left.page.left - knobCenterLeft < 40,
-    `浮标应在纸左边线旁：浮标中心=${knobCenterLeft}, 纸左=${left.page.left}`);
+  /*
+    默认贴右边（2026-12-11 用户要求，原来默认贴左边）。
+    harness 里没写过偏好，所以这里测的就是"用户从未选过"时的默认行为。
+  */
+  const initial = await measure(page);
+  assert.equal(initial.grab.side, 'right', '默认贴右边');
+  assert.ok(Math.abs(initial.grab.left - initial.page.right) <= 2,
+    `右侧 56px 拖动条应从纸边外起：条左=${initial.grab.left}, 纸右=${initial.page.right}`);
+  const knobInit = await frame.locator('#knob').boundingBox();
+  const knobCenterInit = knobInit.x + knobInit.width / 2;
+  assert.ok(knobCenterInit > initial.page.right && knobCenterInit - initial.page.right < 40,
+    `浮标应在纸右边线旁：浮标中心=${knobCenterInit}, 纸右=${initial.page.right}`);
   if (process.env.READER_RULER_SHOTS) {
     await page.screenshot({
-      path: path.join(ROOT, '..', '成品', '界面预览', '阅读尺浮标-贴左边.png'),
-      clip: { x: 240, y: 320, width: 300, height: 200 },
+      path: path.join(ROOT, '..', '成品', '界面预览', '阅读尺浮标-默认贴右边.png'),
+      clip: { x: 840, y: 320, width: 300, height: 200 },
     });
   }
+  const left = initial;
 
   // 设置页里的真实按钮：切到右边，宿主应立刻重排，不用重开阅读器
+  /*
+    默认已是右边，所以先主动切到左边，验完左侧几何再切回右边。
+    （原来这段的顺序是反的：默认左 → 切右 → 切左。）
+  */
+  const leftButton = page.locator('.plugin-side-picker button[data-side="left"]');
+  assert.equal(await leftButton.count(), 1, '设置页要有「页面左边」按钮');
+  await leftButton.click();
+  await page.waitForTimeout(200);
+  const leftSide = await measure(page);
+  assert.equal(leftSide.grab.side, 'left', '可切到页面左边');
+  assert.equal(leftSide.stored, 'left', '偏好要写入 localStorage');
+  assert.ok(Math.abs(leftSide.grab.right - leftSide.page.left) <= 2,
+    `左侧 56px 拖动条应整条落在纸边外：条右=${leftSide.grab.right}, 纸左=${leftSide.page.left}`);
+
   const rightButton = page.locator('.plugin-side-picker button[data-side="right"]');
   assert.equal(await rightButton.count(), 1, '设置页要有「页面右边」按钮');
   await rightButton.click();

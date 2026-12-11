@@ -44,3 +44,38 @@ test('directory mode follows real geometry and never resizes the page',()=>{
   assert.equal(mode({viewerWidth:1095,pageCssWidth:920,splitActive:true}),'split');
   assert.equal(mode({viewerWidth:1903,pageCssWidth:920,splitActive:false}),'margin');
 });
+
+test('当前阅读路径上的章节不允许收起，其余可以',()=>{
+  const source=fs.readFileSync(new URL('../src/reader_service/static/app.js',import.meta.url),'utf8');
+  const fn=source.slice(source.indexOf('function isOutlineAncestor('),source.indexOf('// Progressive collapse:'));
+  /*
+    用户 2026-12-10 报「第七章脾胃系病证的收起点击无效」。
+    排查结果：不是 bug，是设计限制 —— 当前正在读的章节不允许折叠，
+    否则「你在这儿」的高亮会在目录里消失。
+
+    这里锁住这条判断本身，防止以后被误改成"全部都能折"或"全部都不能折"。
+  */
+  const kinship={byId:new Map([
+    ['ch7',{outline_node_id:'ch7',parent_id:'part2'}],
+    ['sec1',{outline_node_id:'sec1',parent_id:'ch7'}],
+    ['part2',{outline_node_id:'part2',parent_id:'ROOT'}],
+    ['ch8',{outline_node_id:'ch8',parent_id:'part2'}],
+  ])};
+  const isAncestor=runInNewContext(`${fn}; isOutlineAncestor`,{state:{outlineKinship:kinship}});
+
+  // 正在读第一节（属于第七章，第七章属于下篇）
+  const currentId='sec1';
+  assert.equal(isAncestor('ch7',currentId),true,'第七章是当前章节的祖先 → 应锁定');
+  assert.equal(isAncestor('part2',currentId),true,'下篇也是祖先 → 应锁定');
+  assert.equal(isAncestor('ch8',currentId),false,'第八章不在当前路径上 → 可收起');
+  /*
+    注意：isOutlineAncestor 把"节点自己"也算在内（循环第一步就命中自身）。
+    这是有意的 —— 当前正在读的那一节如果收起来，它自己就从目录里消失了，
+    和"当前位置不能折叠"是同一个约束。
+  */
+  assert.equal(isAncestor('sec1',currentId),true,'节点自己也算当前路径 → 同样锁定');
+
+  // 没有 kinship 时一律不锁（避免误伤）
+  const noKinship=runInNewContext(`${fn}; isOutlineAncestor`,{state:{outlineKinship:null}});
+  assert.equal(noKinship('ch7','sec1'),false);
+});

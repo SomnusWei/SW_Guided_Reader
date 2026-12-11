@@ -177,6 +177,28 @@ function installStub(ids) {
       if (edge) Object.assign(edge, data.body);
       bump();
       out = whole();
+    } else if (data.method === 'DELETE' && /\/nodes\/|\/edges\/|\/groups\//.test(p)) {
+      /*
+        DELETE 支持（2026-12-11 加）：白板「删除」按钮走的就是这三个端点。
+        桩里必须真的把它从图里去掉，否则前端 renderAll 拿回来的还是旧数据，
+        测不出"删掉了一张卡片"。
+      */
+      const kind = /\/nodes\//.test(p) ? 'node' : /\/edges\//.test(p) ? 'edge' : 'group';
+      const id = p.split('?')[0].split('/').pop();
+      if (kind === 'node') {
+        const index = nodes.findIndex((item) => item.id === id);
+        if (index >= 0) nodes.splice(index, 1);
+        // 真实后端会级联清掉挂在这个节点上的边
+        edges = edges.filter((item) => item.from_id !== id && item.to_id !== id);
+      } else if (kind === 'edge') {
+        const index = edges.findIndex((item) => item.id === id);
+        if (index >= 0) edges.splice(index, 1);
+      } else {
+        const index = groups.findIndex((item) => item.id === id);
+        if (index >= 0) groups.splice(index, 1);
+      }
+      bump();
+      out = whole();
     } else if (data.method === 'GET' && p.startsWith('/api/anki/cards?')) {
       out = { cards: [], decks: [] };
     }
@@ -333,10 +355,84 @@ try {
     item.method === 'PATCH' && item.path === `/api/mindmaps/${id}`), GRAPH_ID);
   assert.equal(switched.body.layout_mode, 'TREE');
   await page.waitForFunction(() => !document.getElementById('stage').classList.contains('has-dots'));
+
+  // ---- 切回白板，验「删除」按钮（2026-12-11 用户要求）----
+  await page.locator('#board-layout-toggle').click();
+  await page.waitForFunction(() => document.getElementById('stage').classList.contains('has-dots'));
+  await page.waitForTimeout(400);
+
+  /*
+    原来白板只能用键盘 Delete/Backspace 删除，界面上没有任何入口 ——
+    用户根本不知道能删。现在工具条有「删除」按钮，只在选中东西时出现，
+    并且每条删除路径都先弹确认。
+  */
+  const noSelection = await page.evaluate(() => {
+    const btn = document.getElementById('board-delete');
+    return { exists: Boolean(btn), hidden: btn?.hidden };
+  });
+  assert.ok(noSelection.exists, '工具条里没有「删除」按钮');
+  assert.equal(noSelection.hidden, true, '没选中任何东西时「删除」应隐藏');
+
+  // 选中一张卡片 → 按钮出现
+  const nodeBox = await page.locator('.mm-node').first().boundingBox();
+  await page.mouse.click(nodeBox.x + nodeBox.width / 2, nodeBox.y + nodeBox.height / 2);
+  await page.waitForTimeout(400);
+  const withSelection = await page.evaluate(() => {
+    const btn = document.getElementById('board-delete');
+    return { hidden: btn.hidden, visible: Boolean(btn.getClientRects().length) };
+  });
+  assert.equal(withSelection.hidden, false, '选中卡片后「删除」应出现');
+  assert.ok(withSelection.visible, '「删除」按钮应真实可见');
+
+  // 取消确认 → 不删
+  await page.evaluate(() => {
+    window.__confirms = [];
+    window.confirm = (message) => { window.__confirms.push(message); return false; };
+  });
+  await page.locator('#board-delete').click();
+  await page.waitForTimeout(300);
+  // 前面测过"建卡"，卡片数量不是固定的 2，这里用相对值
+  const nodeCountBefore = await page.evaluate(() => document.querySelectorAll('.mm-node').length);
+  const cancelled = await page.evaluate(() => ({
+    messages: window.__confirms,
+    nodes: document.querySelectorAll('.mm-node').length,
+    deleted: window.__requests.filter((item) => item.method === 'DELETE').length,
+  }));
+  assert.equal(cancelled.messages.length, 1, '点删除应先弹一次确认');
+  assert.match(cancelled.messages[0], /删除这张卡片/, `确认文案不对：${cancelled.messages[0]}`);
+  assert.equal(cancelled.deleted, 0, '取消确认后不应发出 DELETE 请求');
+  assert.equal(cancelled.nodes, nodeCountBefore, '取消后卡片数量不变');
+
+  // 确认 → 真的删掉
+  await page.evaluate(() => { window.confirm = () => true; });
+  await page.locator('#board-delete').click();
+  // 等节点数真的减少（轮询式判断，避免 waitForFunction 传参的坑）
+  const expect = nodeCountBefore - 1;
+  let removedNodes = null;
+  for (let i = 0; i < 40; i += 1) {
+    removedNodes = await page.evaluate(() => document.querySelectorAll('.mm-node').length);
+    if (removedNodes === expect) break;
+    await page.waitForTimeout(150);
+  }
+  assert.equal(removedNodes, expect,
+    `确认后卡片数应从 ${nodeCountBefore} 减到 ${expect}，实际 ${removedNodes}`);
+  const removed = await page.evaluate(() => ({
+    nodes: document.querySelectorAll('.mm-node').length,
+    deletes: window.__requests.filter((item) => item.method === 'DELETE').length,
+    btnHidden: document.getElementById('board-delete').hidden,
+  }));
+  assert.equal(removed.nodes, nodeCountBefore - 1, '确认后应删掉一张卡片');
+  assert.ok(removed.deletes >= 1, '应发出 DELETE 请求');
+  assert.equal(removed.btnHidden, true, '删完没有选中项，「删除」应重新隐藏');
+  console.log('  白板删除: 选中才出现 / 先确认 / 取消不删 / 确认后删除 → 通过');
+
+  // 收尾：切回树状，确认切换仍然正常（前面验过 layout_mode 已写回 TREE，这里只验 UI 同步）
+  await page.locator('#board-layout-toggle').click();
+  await page.waitForFunction(() => !document.getElementById('stage').classList.contains('has-dots'));
   assert.equal(await page.locator('#board-layout-toggle').textContent(), '切到白板');
 
   assert.deepEqual(pageErrors, [], `页面脚本报错：${pageErrors.join(' | ')}`);
-  console.log('白板画布 e2e：点阵/连线/拖放/撤销/建卡/分组/切换 全部通过');
+  console.log('白板画布 e2e：点阵/连线/拖放/撤销/建卡/分组/切换/删除 全部通过');
 } finally {
   if (browser) await browser.close();
   await new Promise((resolve) => server.close(resolve));

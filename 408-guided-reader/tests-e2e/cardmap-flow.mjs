@@ -46,6 +46,12 @@ function installStub() {
     rev: 1, book_title_snapshot: '针灸学', chapter_title_snapshot: null,
   };
   const NODE = '22222222-2222-4222-8222-222222222222';
+  // 第二张图：验下拉列表里每行都有独立删除入口（2026-12-11）
+  const GRAPH2 = {
+    id: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', title: '章节总结', scope: 'CHAPTER',
+    rev: 1, book_title_snapshot: '针灸学', chapter_title_snapshot: '第三章 经络',
+  };
+  let graphs = [GRAPH, GRAPH2];
   const requests = [];
   let node = null;
   window.__requests = requests;
@@ -56,7 +62,13 @@ function installStub() {
     let payload = {};
     const graph = () => ({ ...GRAPH, rev: (node ? 2 : 1) });
     if (data.method === 'GET' && data.path.startsWith('/api/mindmaps?')) {
-      payload = { graphs: [GRAPH] };
+      payload = { graphs: graphs.filter((item) => !item.deleted) };
+    } else if (data.method === 'DELETE' && /^\/api\/mindmaps\/[^/?]+(\?|$)/.test(data.path)
+        && !/\/(nodes|edges|groups)\//.test(data.path)) {
+      const targetId = data.path.split('?')[0].split('/').pop();
+      const target = graphs.find((item) => item.id === targetId);
+      if (target) target.deleted = true;
+      payload = {};
     } else if (data.method === 'GET' && data.path === `/api/mindmaps/${GRAPH.id}`) {
       payload = { graph: graph(), nodes: node ? [node] : [], refs: [] };
     } else if (data.method === 'GET' && data.path.includes('/annotations')) {
@@ -169,8 +181,74 @@ try {
     'extra 带幂等标记，重复导出不会越导越多');
   assert.deepEqual(ankiExport.body.card_ids, [CARD_ID]);
 
+  /*
+    ---- 导图切换下拉 + 每行删除（2026-12-11 用户要求）----
+
+    原来是原生 <select>，option 里塞不了按钮，没法在图名旁边放删除；
+    用户要"在下拉列表里加垃圾桶"。现在换成自定义下拉：
+    每行左侧切图、右侧垃圾桶，删除前确认。
+  */
+  await page.evaluate(() => document.getElementById('graph-picker-toggle').click());
+  await page.waitForTimeout(300);
+
+  const picker = await page.evaluate(() => {
+    const menu = document.getElementById('graph-picker-menu');
+    const rows = [...menu.querySelectorAll('.mm-graph-row')];
+    return {
+      open: !menu.hidden,
+      label: document.getElementById('graph-picker-label').textContent.trim(),
+      rows: rows.map((row) => ({
+        text: row.querySelector('.mm-graph-pick')?.textContent.trim() || '',
+        current: row.classList.contains('is-current'),
+        trash: Boolean(row.querySelector('.mm-graph-del')),
+        trashLabel: row.querySelector('.mm-graph-del')?.getAttribute('aria-label') || '',
+      })),
+    };
+  });
+  assert.equal(picker.open, true, '点按钮应展开导图下拉');
+  assert.equal(picker.rows.length, 2, `下拉应有 2 张图，实际 ${picker.rows.length}`);
+  assert.ok(picker.label.includes('卡片导图'), `按钮上应显示当前图名，实际「${picker.label}」`);
+  for (const row of picker.rows) {
+    assert.ok(row.trash, `「${row.text}」这一行没有删除按钮`);
+    assert.match(row.trashLabel, /删除/, `「${row.text}」的删除按钮缺少无障碍名称`);
+  }
+  assert.equal(picker.rows.filter((row) => row.current).length, 1, '应只有一行标为当前图');
+  console.log(`  导图下拉: ${picker.rows.length} 行，每行都有删除入口 → 通过`);
+
+  // 取消删除：行数不变
+  await page.evaluate(() => {
+    window.__confirms = [];
+    window.confirm = (message) => { window.__confirms.push(message); return false; };
+  });
+  await page.evaluate(() => {
+    document.querySelector('.mm-graph-row:not(.is-current) .mm-graph-del').click();
+  });
+  await page.waitForTimeout(400);
+  const afterCancel = await page.evaluate(() => ({
+    confirms: window.__confirms,
+    rows: document.querySelectorAll('.mm-graph-row').length,
+  }));
+  assert.equal(afterCancel.confirms.length, 1, '点垃圾桶应先弹确认');
+  assert.match(afterCancel.confirms[0], /删除「章节总结」/, `确认文案不对：${afterCancel.confirms[0]}`);
+  assert.equal(afterCancel.rows, 2, '取消后列表行数不变');
+
+  // 确认删除：真删，列表少一行
+  await page.evaluate(() => { window.confirm = () => true; });
+  await page.evaluate(() => {
+    document.querySelector('.mm-graph-row:not(.is-current) .mm-graph-del').click();
+  });
+  await page.waitForTimeout(1200);
+  const afterDelete = await page.evaluate(() => ({
+    rows: document.querySelectorAll('.mm-graph-row').length,
+    deleted: window.__requests.filter((item) =>
+      item.method === 'DELETE' && !/\/(nodes|edges|groups)\//.test(item.path)).length,
+  }));
+  assert.equal(afterDelete.rows, 1, `确认删除后应只剩 1 张图，实际 ${afterDelete.rows}`);
+  assert.ok(afterDelete.deleted >= 1, '应发出删除导图的 DELETE 请求');
+  console.log('  导图删除: 先确认 / 取消不删 / 确认后从列表移除 → 通过');
+
   assert.deepEqual(pageErrors, [], '插件页不应有脚本错误');
-  console.log('卡片导图主链路（成卡 / 正反面 / Anki 导出）e2e：全部通过');
+  console.log('卡片导图主链路（成卡 / 正反面 / Anki 导出 / 导图删除）e2e：全部通过');
 } finally {
   if (browser) await browser.close();
   server.close();

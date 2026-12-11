@@ -44,10 +44,19 @@ function installStub(ids) {
   const requests = [];
   let rev = 1;
   const stamp = '2026-01-01T00:00:00';
+  /*
+    引用数据（2026-12-11）：验"详情栏里 @ 引用收成小徽章 + 关联批注默认折叠"。
+    桩里给第一张卡挂一条带长原文的批注引用。
+    注意必须定义在 nodes 之前 —— nodes 初始化时就要用到这两个常量。
+  */
+  const ANNOTATION_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const LONG_QUOTE = '所致也。长期忧思不解，心气郁结，阴血暗耗，不能养心而心悸，或化火生痰，痰火扰心，心神失宁而心悸。';
   const nodes = [A, B].map((id, index) => ({
     id, graph_id: GRAPH_ID, parent_id: null, order_index: index ? 2048 : 1024,
     text: index ? '乙卡片' : '甲卡片', collapsed: 0, color: null,
     kind: 'CARD', back: '', tags: '', x: index ? 500 : 100, y: 100,
+    // 第一张卡正文里带一个 @ 引用，用来验徽章渲染
+    ...(index === 0 ? { text: `原文摘录\n\n@{${ANNOTATION_ID}|${LONG_QUOTE}}` } : {}),
     w: 240, h: 80, group_id: null, created_at: stamp, updated_at: stamp,
   }));
   const groups = [];
@@ -57,8 +66,9 @@ function installStub(ids) {
     chapter_key: null, chapter_title_snapshot: null,
     created_at: stamp, updated_at: stamp,
   });
+  const refs = [{ node_id: A, annotation_id: ANNOTATION_ID, quote_snapshot: LONG_QUOTE, page_index: 118, anchor_state: 'OK' }];
   const whole = () => ({
-    graph: graph(), nodes: nodes.map((item) => ({ ...item })), refs: [],
+    graph: graph(), nodes: nodes.map((item) => ({ ...item })), refs: refs.map((item) => ({ ...item })),
     edges: [], groups: groups.map((item) => ({ ...item })),
   });
   window.__requests = requests;
@@ -216,6 +226,70 @@ try {
   assert.match(String(exported.body.data), /^data:image\/png;base64,/);
   assert.equal(await page.evaluate(() => window.__svgBlobs), 0,
     'SVG 必须用 data: URL 加载，blob: 会因 foreignObject 污染画布');
+
+  /*
+    ---- 详情栏：@ 引用收成小徽章 + 关联批注默认折叠（2026-12-11 用户要求）----
+
+    原来引用徽章直接把 200 字原文铺出来，关联批注也整段铺，
+    同一段原文在详情里出现三四遍。现在：
+      · 徽章只显示「引用 · 前12字…」，完整原文进 title
+      · 关联批注只显示一行摘要，点开才展开原文
+  */
+  await page.evaluate((id) => {
+    const node = document.querySelector(`g.mm-node[data-node-id="${id}"]`);
+    if (!node) return;
+    node.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }));
+    node.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }));
+  }, A);
+  await page.waitForTimeout(900);
+
+  const detail = await page.evaluate(() => {
+    const el = document.getElementById('detail');
+    if (!el || el.hidden) return null;
+    const chip = el.querySelector('.mm-ref');
+    const item = el.querySelector('.mm-ref-item');
+    const summary = item?.querySelector('.mm-ref-summary');
+    const quote = item?.querySelector('.mm-ref-quote');
+    return {
+      chipText: chip?.textContent.trim() || '',
+      chipTitle: chip?.title || '',
+      chipRawInBody: /@\{[0-9a-f-]{36}\|/.test(el.querySelector('.mm-detail-body')?.textContent || ''),
+      hasItem: Boolean(item),
+      summaryText: summary?.textContent.trim() || '',
+      quoteHidden: quote?.hidden,
+      quoteLength: (quote?.textContent || '').trim().length,
+      caret: item?.querySelector('.mm-ref-caret')?.textContent,
+    };
+  });
+  assert.ok(detail, '选中卡片后详情栏没打开');
+  assert.ok(detail.chipText.startsWith('引用'), `徽章文字应以「引用」开头，实际「${detail.chipText}」`);
+  assert.ok(detail.chipText.length <= 20,
+    `徽章应显示短标签，实际 ${detail.chipText.length} 字：「${detail.chipText}」`);
+  assert.ok(!detail.chipText.includes('心气郁结'), '徽章里不该出现整段原文');
+  assert.ok(detail.chipTitle.includes('跳到这条批注'), '徽章 title 应说明用途');
+  assert.equal(detail.chipRawInBody, false, '正文里不该残留裸 @{uuid|...} 标记');
+  assert.ok(detail.hasItem, '关联批注没有渲染');
+  assert.equal(detail.quoteHidden, true, '关联批注原文应默认折叠');
+  assert.ok(detail.quoteLength > 20, '折叠的原文应该存在（只是 hidden）');
+  assert.ok(detail.summaryText.length <= 60,
+    `关联批注摘要应简短，实际 ${detail.summaryText.length} 字`);
+  assert.equal(detail.caret, '▸', '折叠时箭头应朝右');
+  console.log(`  引用徽章: 「${detail.chipText}」，原文 ${detail.quoteLength} 字已折叠 → 通过`);
+
+  await page.evaluate(() => document.querySelector('.mm-ref-head')?.click());
+  await page.waitForTimeout(400);
+  const opened = await page.evaluate(() => {
+    const item = document.querySelector('.mm-ref-item');
+    return {
+      quoteHidden: item?.querySelector('.mm-ref-quote')?.hidden,
+      caret: item?.querySelector('.mm-ref-caret')?.textContent,
+      expanded: item?.querySelector('.mm-ref-head')?.getAttribute('aria-expanded'),
+    };
+  });
+  assert.equal(opened.quoteHidden, false, '点开后原文应展开');
+  assert.equal(opened.caret, '▾', '展开后箭头应朝下');
+  assert.equal(opened.expanded, 'true', '展开后 aria-expanded 应为 true');
+  console.log('  关联批注: 默认折叠 / 点开显示原文 → 通过');
 
   assert.deepEqual(pageErrors, [], `页面脚本报错：${pageErrors.join(' | ')}`);
   console.log('卡片导图新功能 e2e：成组/整组移动/链接/图片/导出 全部通过');

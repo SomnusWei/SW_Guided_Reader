@@ -4,8 +4,16 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
 const app = readFileSync(new URL('../src/reader_service/static/app.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+/*
+  writeAnnotations / setAnnotationCache 是 2026-12-11 为「批注变更同步到卡片导图」
+  引入的统一写入口；deleteAnnotation、saveAnnotation 现在都走它。
+  沙箱必须把这两个函数也抽进来，否则被抽取的函数调用时会 ReferenceError。
+  notifyCardMapAnnotationsChanged 一并抽入 —— 它内部对 pluginHost 做了防御，
+  沙箱里没有真实宿主也能安全返回。
+*/
 const functions = ['saveAssistantTurn', 'upsertAnnotation', 'refreshAnnotationPage', 'pollSavedExplanationReview',
-  'retrySavedExplanationReview', 'deleteAnnotation', 'saveAnnotation', 'openBook'];
+  'retrySavedExplanationReview', 'deleteAnnotation', 'saveAnnotation', 'openBook',
+  'writeAnnotations', 'setAnnotationCache', 'notifyCardMapAnnotationsChanged'];
 const source = functions.map(name => app.match(new RegExp(`(?:async )?function ${name}\\([\\s\\S]+?\\n}\\n`))[0]).join('\n');
 const selection = pageIndex => ({pageIndex, resolved: [{}], anchor: {lineOrdinal: 1, boundary: 0}, focus: {lineOrdinal: 1, boundary: 2}});
 
@@ -32,6 +40,17 @@ function fixture() {
     emptyAssistantState: () => ({}), clearAssistantReviewPolls() {state.assistantReviewPolls.clear();},
     renderLibrary() {}, buildPlaceholders() {}, resetAssistantPanel() {}, master: {reset() {}},
     applyRestoredPosition() {}, showFirstPagePreview() {}, pdfSession: {open: async () => null},
+    // 卡片导图宿主：这些会话测试不涉及面板，按"没开"处理即可
+    pluginHost: {isPanelOpen: () => false, sendToPlugin: () => false},
+    // saveAnnotation 成功后要压撤销栈（Ctrl+Z），沙箱补一个空数组
+    annotationUndoStack: [],
+    rememberStyle() {},
+    /*
+      deleteAnnotation 在 2026-12-10 改成走 annotationPanel.confirm()
+      （原来是 window.confirm，系统模态框不跟随鼠标、会打断阅读）。
+      沙箱当时没跟着补，这里补一个"总是确认"的桩。
+    */
+    annotationPanel: {confirm: async () => true, remove() {}, upsert() {}, values: []},
   });
   vm.runInContext(source, context);
   const annotation = {id: 'saved', pdf_page_index: 2, verification_state: 'PENDING'};

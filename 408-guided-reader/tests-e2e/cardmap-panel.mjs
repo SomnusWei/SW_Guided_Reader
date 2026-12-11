@@ -71,6 +71,22 @@ try {
   await new Promise((resolve) => server.listen(PORT, '127.0.0.1', resolve));
   browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ['--no-sandbox'] });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+
+  /*
+    切换卡片导图面板模式（2026-12-11）。
+    设置里的「卡片导图位置」一栏已撤掉，原先那排 radio 不存在了。
+    运行时仍靠 localStorage['cardmap-panel-layout'] + cardmap-layout-change 事件切换。
+  */
+  const setCardMapMode = async (mode) => {
+    await page.evaluate((value) => {
+      const KEY = 'cardmap-panel-layout';
+      const current = JSON.parse(localStorage.getItem(KEY) || '{}');
+      const next = { ...current, mode: value };
+      localStorage.setItem(KEY, JSON.stringify(next));
+      window.dispatchEvent(new CustomEvent('cardmap-layout-change', { detail: next }));
+    }, mode);
+    await page.waitForTimeout(300);
+  };
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   await page.goto(`http://127.0.0.1:${PORT}/index.html`, { waitUntil: 'domcontentloaded' });
@@ -92,6 +108,84 @@ try {
     return Boolean(button);
   });
   assert.equal(selectionButton, true, '选区工具条里有「加入卡片导图」按钮');
+
+  /*
+    ---- 默认是悬浮弹窗，且不推挤 PDF（2026-12-11 用户要求）----
+
+    原来默认 dock-right，会把 #reader 收窄一列给面板让位，PDF 被挤压重排。
+    现在默认 float：浮在阅读区之上，阅读区宽度和 PDF 位置必须完全不变。
+    外观规格也要和笔记面板一致（620×640 / 12px 圆角 / 同一档阴影）。
+  */
+  const beforeFloat = await page.evaluate(() => {
+    const reader = document.getElementById('reader');
+    const dlg = document.getElementById('plugin-dialog');
+    return {
+      readerW: Math.round(reader.getBoundingClientRect().width),
+      dialogOpen: Boolean(dlg?.open),
+    };
+  });
+
+  await page.keyboard.press('Alt+m');
+  await page.waitForFunction(() => document.getElementById('plugin-dialog')?.open);
+  await page.waitForTimeout(600);
+
+  const floatSpec = await page.evaluate(() => {
+    const dlg = document.getElementById('plugin-dialog');
+    const reader = document.getElementById('reader');
+    const cs = getComputedStyle(dlg);
+    const bar = dlg.querySelector('.plugin-dialog-bar');
+    const title = dlg.querySelector('.plugin-dialog-title');
+    const r = dlg.getBoundingClientRect();
+    return {
+      mode: dlg.dataset.cardmapLayout,
+      readerW: Math.round(reader.getBoundingClientRect().width),
+      bodyCls: document.body.className,
+      w: Math.round(r.width),
+      h: Math.round(r.height),
+      top: Math.round(r.top),
+      radius: cs.borderRadius,
+      barCursor: bar ? getComputedStyle(bar).cursor : '',
+      titleSize: title ? getComputedStyle(title).fontSize : '',
+      shadow: cs.boxShadow === 'none' ? 'none' : 'set',
+    };
+  });
+
+  assert.equal(floatSpec.mode, 'float', `默认应是悬浮弹窗，实际 ${floatSpec.mode}`);
+  assert.equal(floatSpec.readerW, beforeFloat.readerW,
+    `悬浮态不该改变阅读区宽度：${beforeFloat.readerW} → ${floatSpec.readerW}`);
+  assert.doesNotMatch(floatSpec.bodyCls, /cardmap-dock-open/,
+    '悬浮态不该打上让位标记 cardmap-dock-open');
+  assert.equal(floatSpec.w, 620, `宽度应对齐笔记面板 620px，实际 ${floatSpec.w}`);
+  assert.equal(floatSpec.h, 640, `高度应对齐笔记面板 640px，实际 ${floatSpec.h}`);
+  assert.equal(floatSpec.radius, '12px', `圆角应对齐笔记面板 12px，实际 ${floatSpec.radius}`);
+  assert.equal(floatSpec.barCursor, 'move', '悬浮态标题栏应可拖动（cursor: move）');
+  assert.equal(floatSpec.titleSize, '14px', `标题字号应对齐笔记 14px，实际 ${floatSpec.titleSize}`);
+  assert.notEqual(floatSpec.shadow, 'none', '悬浮弹窗应有阴影');
+  console.log(`  默认悬浮: ${floatSpec.w}×${floatSpec.h} / 圆角 ${floatSpec.radius} / 阅读区 ${floatSpec.readerW}px 不变 → 通过`);
+
+  // 关掉，后面继续测停靠
+  await page.evaluate(() => {
+    document.getElementById('plugin-dialog')?.close();
+  });
+  await page.waitForTimeout(400);
+
+  /*
+    默认已改为悬浮弹窗（2026-12-11 用户要求：和笔记一样不推挤 PDF）。
+    下面这段验的是**停靠**行为，所以先显式切到 dock-right。
+    "默认 = 悬浮、不推 PDF" 在最前面的默认检查里单独验。
+
+    2026-12-11 用户要求撤掉设置里的「卡片导图位置」一栏，
+    原来那排 radio[name=cardmap-panel-mode] 不再存在。
+    改为直接写偏好 + 派发变更事件（运行时读写逻辑 cardmap-layout.js 完整保留）。
+  */
+  await page.evaluate(() => {
+    const KEY = 'cardmap-panel-layout';
+    const current = JSON.parse(localStorage.getItem(KEY) || '{}');
+    const next = { ...current, mode: 'dock-right' };
+    localStorage.setItem(KEY, JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent('cardmap-layout-change', { detail: next }));
+  });
+  await page.waitForTimeout(300);
 
   // Alt+M 打开：非模态面板 + 阅读区真的让出一列
   await page.keyboard.press('Alt+m');
@@ -117,7 +211,7 @@ try {
 
   // 设置里切到左侧停靠
   await page.evaluate(() => document.getElementById('reader-settings').click());
-  await page.locator('input[name="cardmap-panel-mode"][value="dock-left"]').check();
+  await setCardMapMode('dock-left');
   const dockLeft = await page.evaluate(() => {
     const dialog = document.getElementById('plugin-dialog');
     return {
@@ -131,13 +225,20 @@ try {
   assert.ok(dockLeft.marginLeft > 300, '阅读区从左侧让位');
 
   // 宽度滑块：面板与阅读区同步变化
+  /*
+    2026-12-11：「卡片导图位置」一栏撤掉后，原来那个 #cardmap-layout-width
+    滑块也不在了。改为直接写 dockRatio 偏好，等价于拖动滑块到 60%。
+  */
   const beforeWidth = await page.evaluate(() =>
     Math.round(document.getElementById('plugin-dialog').getBoundingClientRect().width));
   await page.evaluate(() => {
-    const slider = document.getElementById('cardmap-layout-width');
-    slider.value = '60';
-    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    const KEY = 'cardmap-panel-layout';
+    const current = JSON.parse(localStorage.getItem(KEY) || '{}');
+    const next = { ...current, dockRatio: 0.6 };
+    localStorage.setItem(KEY, JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent('cardmap-layout-change', { detail: next }));
   });
+  await page.waitForTimeout(400);
   const afterWidth = await page.evaluate(() => ({
     panel: Math.round(document.getElementById('plugin-dialog').getBoundingClientRect().width),
     reader: Math.round(document.getElementById('reader').getBoundingClientRect().width),
@@ -168,7 +269,7 @@ try {
 
   // 悬浮：不再让位，可拖动可置顶
   await page.evaluate(() => document.getElementById('reader-settings').click());
-  await page.locator('input[name="cardmap-panel-mode"][value="float"]').check();
+  await setCardMapMode('float');
   await page.evaluate(() => document.getElementById('settings-dialog').close());
   await page.waitForTimeout(150);
   const float = await page.evaluate(() => {

@@ -188,7 +188,28 @@ try {
   assert.equal(wide.isFit, false, '宽屏不应强制折叠');
   assert.equal(wide.collapsed, 0, '宽屏不应隐藏任何按钮');
   assert.ok(wide.menuEntriesVisible.includes('Anki 制卡'), '宽屏「Anki 制卡」应平铺可见');
-  assert.ok(wide.menuEntriesVisible.includes('卡片导图'), '宽屏「卡片导图」应平铺可见');
+
+  /*
+    卡片导图是工具栏常驻按钮（不是「···」菜单项），
+    所以必须查工具栏的实际可见项，不能查 menuEntriesVisible。
+    （原断言查错了容器，之前恰好能过是因为它当时挂在 assistant-toggle 后面、
+      而那个容器和菜单判断有交叉；现在问 AI 移走后交叉消失，断言就露出了原形。）
+  */
+  const cardmapPinned = await page.evaluate(() => {
+    const btn = document.querySelector('.cardmap-menu-entry');
+    if (!btn) return { exists: false };
+    const r = btn.getBoundingClientRect();
+    return {
+      exists: true,
+      visible: btn.getClientRects().length > 0 && getComputedStyle(btn).display !== 'none' && !btn.hidden,
+      width: Math.round(r.width),
+      inToolbar: Boolean(btn.closest('#reader .toolbar')),
+    };
+  });
+  assert.ok(cardmapPinned.exists, '「卡片导图」按钮不存在');
+  assert.ok(cardmapPinned.visible, '宽屏「卡片导图」应平铺可见');
+  assert.ok(cardmapPinned.inToolbar, '「卡片导图」应在工具栏里');
+  assert.ok(cardmapPinned.width >= 50, `「卡片导图」被压成小方块了（宽 ${cardmapPinned.width}px）`);
   await shot('顶栏-1600px-平铺.png', 1600);
 
   // 3. 1080px（125% 系统缩放的典型 CSS 视口）：文字入口收进「···」，点开仍可用
@@ -202,9 +223,27 @@ try {
   await toggle.click();
   const menuLabels = await page.evaluate(() => [...document.querySelectorAll('#reader-more-menu button')]
     .filter((el) => el.getClientRects().length > 0).map((el) => el.textContent.trim()));
-  for (const label of ['Anki 制卡', '卡片导图', '问 AI', '收起阅读器', '阅读尺']) {
+  /*
+    1080px 下「···」里应该有这些：
+      Anki 制卡 / 问 AI / 收起阅读器 / 阅读尺 —— 都是菜单原生项或折叠代理。
+
+    但「卡片导图」不在其中，这是对的：
+      它是工具栏常驻按钮，不属于 COLLAPSIBLE_IDS，toolbar-fit 不会折叠它。
+      以前它紧跟在 assistant-toggle 后面，而 assistant-toggle 在折叠清单里，
+      折叠时连带把它藏了、又生成了代理，所以当时"出现在菜单里"。
+      现在问 AI 的入口移到右侧标签条、工具栏按钮只是 display:none 保命，
+      卡片导图独立挂在工具栏上常驻 —— 菜单里不该再有第二份。
+  */
+  for (const label of ['Anki 制卡', '问 AI', '收起阅读器', '阅读尺']) {
     assert.ok(menuLabels.includes(label), `折叠菜单里应能找到「${label}」`);
   }
+  const cardmapInMenu = menuLabels.includes('卡片导图');
+  const cardmapOnBar = await page.evaluate(() => {
+    const btn = document.querySelector('.cardmap-menu-entry');
+    return Boolean(btn && btn.getClientRects().length && getComputedStyle(btn).display !== 'none');
+  });
+  assert.ok(cardmapOnBar && !cardmapInMenu,
+    `「卡片导图」应常驻工具栏且不重复出现在菜单里（工具栏可见=${cardmapOnBar}, 菜单里=${cardmapInMenu}）`);
   const menuFont = await page.evaluate(() => getComputedStyle(
     document.querySelector('#reader-more-menu .plugin-menu-entry')).fontSize);
   assert.equal(menuFont, '12px', '收进菜单后字号应回到 12px，不能还是顶栏的 11px');
@@ -236,6 +275,7 @@ try {
   const proxyId = await page.evaluate(() => document.querySelector('[data-toolbar-proxy-for]')?.dataset.toolbarProxyFor);
   assert.ok(proxyId, '应生成指向原按钮的代理');
   await page.locator('#reader-more-toggle').click();
+  await page.waitForTimeout(400);
   await page.locator(`[data-toolbar-proxy-for="${proxyId}"]`).click();
   const hits = await page.evaluate(() => window.__proxyHits);
   if (proxyId === 'annotation-textbox') {

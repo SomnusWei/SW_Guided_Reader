@@ -679,6 +679,37 @@ def test_shortcuts_reject_unknown_action(service):
         assert status == 400 and "字符串" in body["error"]
 
 
+def test_every_frontend_shortcut_action_is_accepted(service):
+    """前端能显示的动作，后端就必须能保存。
+
+    2026-12-11 用户把「打开/关闭目录」录成 Alt+1 报「不支持的动作：toggle_outline」——
+    前端 shortcuts-ui.js 列了这个动作、app.js 也有对应 case，
+    唯独 server.py 的 _SHORTCUT_ACTIONS 白名单漏了它。
+
+    这条用例直接读前端的动作列表逐项提交，以后再加动作忘了同步白名单会立刻红。
+    """
+    import re
+    from pathlib import Path
+
+    ui = (Path(__file__).resolve().parent.parent
+          / "src" / "reader_service" / "static" / "shortcuts-ui.js").read_text(encoding="utf-8")
+    actions = re.findall(r'\{id: "([a-z_]+)"', ui)
+    assert actions, "没从 shortcuts-ui.js 解析出任何动作，正则可能要更新"
+
+    with running_server(service) as base:
+        status, body = request_json(f"{base}/api/settings/shortcuts")
+        assert status == 200
+        served = set(body["actions"])
+        missing = set(actions) - served
+        assert not missing, f"后端白名单缺这些前端动作：{sorted(missing)}"
+
+        # 逐项都能真的存下去
+        payload = {"shortcuts": {action: "Ctrl+Alt+9" for action in actions}}
+        status, body = request_json(f"{base}/api/settings/shortcuts", method="PUT", payload=payload)
+        assert status == 200, body
+        assert set(body["shortcuts"]) == set(actions)
+
+
 # --------------------------------------------------------------- 书签大纲
 
 
@@ -785,3 +816,30 @@ def test_assistant_ask_uses_selected_skill_and_rejects_unusable(service, assista
             },
         )
         assert status == 400 and "未启用" in body["error"]
+
+
+def test_plugin_asset_cache_policy_keeps_code_live_and_data_cached():
+    """插件资源缓存按类型分档（2026-12-11）。
+
+    背景：改了 plugins/mindmap/canvas.js 却没升版本号，浏览器按 1 小时缓存
+    一直用旧副本，用户强刷几次都看不到变化。
+
+    约定：
+      · 代码类（js/css/html）必须 no-store —— 改完刷新即生效
+      · 数据类（词典 JSON、图片、字体）保留 1 小时 —— 重开不用重下
+      · 未知后缀按代码处理 —— 宁可多下几次，也不要"改完看不见"
+    """
+    from reader_service.server import _plugin_cache_policy
+
+    for name in ("mindmap/canvas.js", "mindmap/inline-md.mjs", "mindmap/index.html",
+                 "dict/style.css", "dict/page.htm"):
+        assert _plugin_cache_policy(name) == "no-store", f"{name} 应按代码不缓存"
+
+    for name in ("dict/entries.json", "dict/chunk-01.json", "icons/a.png",
+                 "icons/b.svg", "fonts/c.woff2"):
+        assert _plugin_cache_policy(name) == "private, max-age=3600", f"{name} 应保留缓存"
+
+    # 未知后缀走保守策略
+    assert _plugin_cache_policy("weird/data.xyz") == "no-store"
+    # 无后缀也不能炸
+    assert _plugin_cache_policy("weird/README") == "no-store"

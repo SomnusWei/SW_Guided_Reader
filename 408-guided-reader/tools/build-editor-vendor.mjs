@@ -21,7 +21,11 @@ const common = {
 
 /** CodeMirror 6：只导出笔记编辑器实际用到的原语，应用代码从这份 bundle 取。 */
 const cmEntry = /* ts */ `
-export { EditorView, keymap, rectangularSelection, crosshairCursor, drawSelection, lineNumbers, highlightSpecialChars, placeholder } from "@codemirror/view";
+// 即时渲染（笔记编辑器）需要这些装饰器原语：
+//   ViewPlugin / Decoration / WidgetType / RangeSetBuilder —— 用于隐藏 Markdown 标记
+//   EditorView.atomicRanges —— 让被替换的标记在光标左右移动时整段跳过
+export { EditorView, keymap, rectangularSelection, crosshairCursor, drawSelection, lineNumbers, highlightSpecialChars, placeholder, ViewPlugin, Decoration, WidgetType } from "@codemirror/view";
+export { RangeSetBuilder } from "@codemirror/state";
 export { EditorState, Compartment, StateEffect, StateField } from "@codemirror/state";
 export { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 export { indentUnit, defaultHighlightStyle, syntaxHighlighting, HighlightStyle, bracketMatching, foldGutter, foldKeymap, indentOnInput } from "@codemirror/language";
