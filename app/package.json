@@ -1,7 +1,7 @@
 {
   "name": "sw-guided-reader-app",
   "private": true,
-  "version": "2.2.11",
+  "version": "2.3.3",
   "scripts": {
     "tauri": "tauri"
   },

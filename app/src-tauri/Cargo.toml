@@ -1,6 +1,6 @@
 [package]
 name = "sw_guided_reader"
-version = "2.2.11"
+version = "2.3.3"
 description = "SW_Guided_Reader 桌面应用：Tauri 外壳 + Guided Reader 阅读后端"
 edition = "2021"
 
