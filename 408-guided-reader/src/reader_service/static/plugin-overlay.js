@@ -15,9 +15,14 @@ const GRAB_SIDE_EVENT = "lt-ruler-side-change";
 
 function readGrabSide() {
   try {
-    return localStorage.getItem(GRAB_SIDE_KEY) === "right" ? "right" : "left";
+    /*
+      默认贴页面右边（2026-12-11 用户要求，原来默认在左边）。
+      与 plugins-ui.js 里的同名函数保持一致 —— 那边决定设置页的选中态，
+      这边决定滑轨实际画在哪边，两处不同步会"设置说右边、滑轨在左边"。
+    */
+    return localStorage.getItem(GRAB_SIDE_KEY) === "left" ? "left" : "right";
   } catch {
-    return "left";
+    return "right";
   }
 }
 

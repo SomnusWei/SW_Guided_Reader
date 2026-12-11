@@ -53,7 +53,24 @@
 /* Stable 92febf6 Reader: paint only. No size, grid, positioning, overflow, zoom or panel geometry overrides. */
 #reader { color:var(--t-26332b); }
 #reader .viewer { background:var(--t-d6d5ce); }
-#reader.directory-margin .viewer, #reader.directory-split .viewer { background:var(--t-faf8f1); }
+/* 分栏/留白模式下阅读区改用与页面同一层的底色。
+   原来给的是 --t-faf8f1（亮色下是米白、暗色下是 #151515），
+   一开目录就出现"整块浅色盖住 PDF"的观感。
+   改成与 #reader 自身背景一致，视觉上不再有额外的色块。 */
+/*
+  目录展开/贴边时 PDF 区域的底色（2026-12-10 修色差）。
+
+  原来这里是 background: transparent，本意是"让它和 #reader 同色，不要多出色块"。
+  但 #reader 的底色是 #1e1e1e（site-ui 的深色底），而 .viewer 平时是
+  #292929（--t-d7d4cd 的深色映射）——两者并不相等。
+  于是目录一展开，透明后露出 #1e1e1e，PDF 周围就比收起时暗了一档，
+  切换目录时能明显看到背景"跳"一下。
+
+  改法：不再透明，直接继承 .viewer 自己的底色，保证两种状态下完全一致。
+  margin 模式同理（目录贴边时不占列，但同样不能变色）。
+*/
+#reader.directory-margin .viewer,
+#reader.directory-split .viewer { background: var(--t-d7d4cd); }
 #reader .toolbar { background:var(--t-f6f5ee);border-color:var(--t-ccccc2);box-shadow:none; }
 #reader :is(.search-panel,.knowledge-panel,.marks-panel,.assistant-panel,.guide-panel) { background:var(--t-f6f5ee);border-color:var(--t-ccccc2);border-radius:2px;box-shadow:0 2px 8px #26332b14; }
 #reader :is(button,input,textarea,select,.assistant-question-bubble,.assistant-answer-bubble,.mark-card,.learning-batch-card) { border-radius:2px; }
@@ -80,7 +97,9 @@
 #reader .toolbar { position:relative; }
 .reader-page-controls { position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:5px; }
 #reader .toolbar .book-heading { max-width:calc(50% - 90px); }
-#reader .toolbar .reader-controls { margin-left:auto;max-width:calc(50% - 90px); }
+/* 工具栏已改为三列网格（见 styles.css 的 .toolbar），
+   中间的阅读工具由 grid-column:2 + justify-self:center 居中，
+   不需要再用 margin-left:auto 和 max-width 去挤位置。 */
 #reader .reader-controls>.control-divider:first-child { display:none; }
 #reader .toolbar :is(#outline-toggle,#search-toggle,#marks-toggle,#inline-open,#inline-more,#guide-reopen,#reader-kp-action) { border:1px solid var(--t-c9cec3);background:var(--t-f1f2ea);border-radius:2px; }
 .ai-progress::after,.assistant-pending::after { content:"";display:inline-block;width:8px;height:8px;margin-left:6px;border:1px solid currentColor;border-right-color:transparent;border-radius:50%;animation:reader-activity 1s linear infinite; }
@@ -903,4 +922,163 @@ body,button,input,select,textarea { font-family:var(--font-ui); }
 }
 #reader .toolbar .toolbar-overflow-proxy:hover {
   color:var(--t-304d3e);background:var(--t-e3e8df);border-color:var(--t-94a694);
+}
+
+/* ===========================================================================
+   菜单栏（第一层顶栏，32px）
+   ---------------------------------------------------------------------------
+   对齐开发版：左侧菜单项、中间书名、右侧设置。
+   只用 --t-* 令牌取色，亮暗主题自动适配，不需要另写暗色规则。
+   =========================================================================== */
+#reader .menubar {
+  display: flex; align-items: center; position: relative;
+  /* 必须显式指定第 1 行：#reader 是 grid，不指定会被自动排到内容行（跑到窗口底部） */
+  grid-column: 1 / -1; grid-row: 1; z-index: 5;
+  /* min-height 而不是 height：跟随 DPI 变化长高，不压扁菜单文字 */
+  min-height: 32px; padding: 0 6px;
+  background: var(--t-f6f5ee);
+  border-bottom: 1px solid var(--t-ccccc2);
+  font: 400 12.5px var(--font-ui);
+  flex: none;
+}
+
+#reader .menubar-left { display: flex; align-items: center; gap: 0; }
+
+/* 菜单项 */
+#reader .menubar-item { position: relative; }
+
+#reader .menubar-button {
+  height: 26px; padding: 0 11px;
+  background: transparent; border: 0; border-radius: 4px;
+  color: var(--t-737b78);
+  font: inherit; cursor: pointer;
+}
+#reader .menubar-button:hover { background: var(--t-e3e8df); color: var(--t-202820); }
+#reader .menubar-button[aria-expanded="true"] {
+  background: var(--t-e3e8df); color: var(--t-202820);
+}
+
+/* 下拉面板 */
+#reader .menubar-menu {
+  position: absolute; top: 28px; left: 0; z-index: 60;
+  min-width: 168px; padding: 5px;
+  background: var(--t-f6f5ee);
+  border: 1px solid var(--t-ccccc2);
+  border-radius: 6px;
+  box-shadow: 0 6px 24px #00000033;
+  display: flex; flex-direction: column; gap: 1px;
+}
+#reader .menubar-menu[hidden] { display: none; }
+
+#reader .menubar-menu button {
+  display: block; width: 100%; text-align: left;
+  padding: 6px 10px; border: 0; border-radius: 4px;
+  background: transparent; color: var(--t-202820);
+  font: 400 12.5px var(--font-ui); cursor: pointer; white-space: nowrap;
+}
+#reader .menubar-menu button:hover { background: var(--t-e3e8df); }
+
+/* 书名居中：绝对定位保证菜单项多少都不影响它居中 */
+#reader .menubar-title {
+  position: absolute; left: 50%; top: 0; transform: translateX(-50%);
+  /* 菜单栏只放书名后可以放宽：
+     原来按「返回书库按钮 + 书名」预留 320px，现在只需避开左右两侧菜单，
+     留 200px 足够，长书名能多显示几个字。 */
+  height: 100%; max-width: calc(100% - 200px);
+  display: flex; align-items: center; gap: 10px;
+  pointer-events: none;
+}
+#reader .menubar-title > * { pointer-events: auto; }
+
+#reader .menubar-title h1 {
+  margin: 0; font: 400 11.5px var(--font-ui);
+  color: var(--t-737b78);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* 工具栏（第二层）在有了菜单栏之后要略收紧 */
+/* 工具栏高度用 min-height：高 DPI 下要让按钮和文字有空间，不能写死 */
+
+/* ===========================================================================
+   工具栏最左一组：返回书库 + 目录 + 翻页
+   ---------------------------------------------------------------------------
+   约定：任意 DPI / 任意窗口宽度下都不变形、不被裁切。
+   · flex: none —— 这一组不参与伸缩，永远保持自身宽度
+   · 内部 gap 用固定 px（图标按钮不需要随窗口变化）
+   · 窗口实在太窄时由 toolbar-fit.js 折叠右侧按钮，而不是压扁这里
+   =========================================================================== */
+#reader .toolbar-leading {
+  display: flex; align-items: center; gap: 6px;
+  flex: none;                      /* 绝不被中间的伸缩区挤窄 */
+  min-width: 0;
+  grid-column: 1;                  /* 三列网格的第 1 列 */
+}
+#reader .toolbar-leading > * { flex: none; }
+
+#reader .toolbar-leading .back-button {
+  height: 26px; padding: 0 9px;
+  background: transparent;
+  border: 1px solid var(--t-ccccc2); border-radius: 4px;
+  color: var(--t-737b78);
+  font: 400 11.5px var(--font-ui);
+  white-space: nowrap; cursor: pointer;
+  flex: none;
+}
+#reader .toolbar-leading .back-button:hover {
+  background: var(--t-e3e8df); color: var(--t-202820);
+}
+
+#reader .toolbar-leading .outline-toggle {
+  height: 26px; padding: 0 10px;
+  white-space: nowrap; flex: none;
+}
+
+/* 翻页组：页码框定宽，不随内容跳动 */
+#reader .toolbar-leading .reader-page-controls {
+  display: flex; align-items: center; gap: 4px;
+  flex: none;
+  position: static;                /* 原先是绝对居中，这里归位到流式 */
+  left: auto; top: auto; transform: none;
+}
+#reader .toolbar-leading .reader-page-controls .icon-button { flex: none; }
+#reader .toolbar-leading .reader-page-controls .page-control { flex: none; }
+#reader .toolbar-leading #page-number {
+  width: 48px; text-align: center;
+}
+
+/* ===========================================================================
+   工具栏里的「问 AI」隐藏（2026-12-10）
+   ---------------------------------------------------------------------------
+   入口已经挪到右侧标签条（RIGHT_PANELS 里的 assistant-panel），
+   工具栏按钮不再需要显示。
+
+   为什么不删 DOM：很多地方（快捷键、选区气泡的「AI」按钮、
+   toolbar-fit 的折叠代理）都会 .click() 这个 id，
+   删了会连锁报错。保持元素存在、只是不占位即可。
+   =========================================================================== */
+
+#reader .toolbar #assistant-toggle {
+  display: none !important;
+}
+
+/* ===========================================================================
+   折叠菜单宽度约束（2026-12-11）
+   ---------------------------------------------------------------------------
+   实测 640px 视口下，菜单渲染宽度 1025px、左缘跑到 x=-649（窗口外），
+   代理按钮点不到。
+
+   原因：min-width: max-content 会盖过 max-width ——
+   max-content 按内容撑到 1025px，而 max-width: min(460px, 70vw) 是上限，
+   两者冲突时 min-width 赢，上限形同虚设。
+
+   改成 min-width: 0，让 max-width 真正生效；
+   加上左右边界保护，菜单永远不出屏。
+   =========================================================================== */
+
+#reader .toolbar.is-fit .reader-more.open > .reader-more-menu {
+  min-width: 0;
+  /* 窄屏时留出安全边距，不贴边也不出屏 */
+  max-width: min(460px, calc(100vw - 24px));
+  /* 菜单右缘对齐触发按钮，向左展开时也不会越界 */
+  right: 0;
 }

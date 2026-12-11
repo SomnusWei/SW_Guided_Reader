@@ -6,29 +6,53 @@
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <title>拼音标注</title>
 <style>
+  /*
+    配色统一到阅读器全局令牌（2026-12-10 用户要求）。
+
+    原来这里是两套独立硬编码：
+      深色 #1b1b1f + #8f88e8 紫（默认）
+      浅色 #faf8f3 米黄 + #5a4fcf 紫
+    都和宿主界面不搭——宿主亮色是白/浅灰 + #1976d2 蓝，
+    深色是 #1e1e1e 灰阶 + #7f6df2 紫。
+
+    现在两套都照搬，变量名不变，只换值。
+  */
   :root {
-    --lt-bg: #1b1b1f;
-    --lt-panel: #24242a;
-    --lt-panel-2: #2c2c34;
-    --lt-border: #3a3a44;
-    --lt-text: #e6e6ea;
-    --lt-muted: #9a9aa6;
-    --lt-accent: #8f88e8;
-    --lt-accent-dim: #4a4470;
-    --lt-pin: #b9b3f0;
-    --lt-code-bg: #1a1a20;
+    /* 默认 = 深色（与宿主默认一致） */
+    --lt-bg: #1e1e1e;
+    --lt-panel: #202020;
+    --lt-panel-2: #262626;
+    --lt-border: #333333;
+    --lt-text: #dcddde;
+    --lt-muted: #b3b3b3;
+    --lt-accent: #7f6df2;
+    --lt-accent-dim: #3a3560;
+    --lt-pin: #a88bfa;
+    --lt-code-bg: #171717;
+  }
+  html[data-theme="dark"] {
+    --lt-bg: #1e1e1e;
+    --lt-panel: #202020;
+    --lt-panel-2: #262626;
+    --lt-border: #333333;
+    --lt-text: #dcddde;
+    --lt-muted: #b3b3b3;
+    --lt-accent: #7f6df2;
+    --lt-accent-dim: #3a3560;
+    --lt-pin: #a88bfa;
+    --lt-code-bg: #171717;
   }
   html[data-theme="light"] {
-    --lt-bg: #faf8f3;
-    --lt-panel: #ffffff;
-    --lt-panel-2: #f2efe8;
-    --lt-border: #ddd6c9;
-    --lt-text: #23201b;
-    --lt-muted: #6d675c;
-    --lt-accent: #5a4fcf;
-    --lt-accent-dim: #ded8ff;
-    --lt-pin: #4b3fb5;
-    --lt-code-bg: #f0ece3;
+    --lt-bg: #ffffff;
+    --lt-panel: #f8f9fa;
+    --lt-panel-2: #f0f2f5;
+    --lt-border: #e0e0e0;
+    --lt-text: #1a1a2e;
+    --lt-muted: #666666;
+    --lt-accent: #1976d2;
+    --lt-accent-dim: #dbeafe;
+    --lt-pin: #1565c0;
+    --lt-code-bg: #f5f5f5;
   }
   * { box-sizing: border-box; }
   body {

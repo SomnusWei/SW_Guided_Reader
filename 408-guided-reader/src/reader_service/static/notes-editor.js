@@ -29,28 +29,36 @@ import {
   indentOnInput,
 } from "/vendor/codemirror/codemirror.esm.js";
 import { tags as t } from "/vendor/codemirror/codemirror.esm.js";
+import { livePreview } from "/notes-live-preview.js";
+import { openMermaidWizard } from "/notes-mermaid-wizard.js";
 
 export { EditorView, EditorState }; // 宿主偶尔要用
 
 /* ------------------------------ 高亮配色 ------------------------------ */
 
+/*
+  语法高亮只做"结构性"标记，不再给文字上色（2026-12-11 修）。
+
+  问题：原来给 t.list 配了蓝色 #33688a，本意是给列表符号 "-" "1." 上色，
+  但 CodeMirror 的 markdown 语法树会把**整个列表行**都标成 t.list，
+  于是整行文字都变蓝；再看也分不清哪些是符号哪些是正文。
+  而且正文颜色被这条规则盖住了，深色模式下根本白不了。
+
+  现在文字颜色统一交给即时渲染层（notes.css 里写死纯黑/纯白），
+  这里只保留字号、字重、斜体这类不涉及颜色差异的属性。
+  唯一保留的颜色是链接——它是真的"不同东西"。
+*/
 const noteHighlight = HighlightStyle.define([
-  { tag: t.heading1, fontSize: "1.45em", fontWeight: "800" },
-  { tag: t.heading2, fontSize: "1.28em", fontWeight: "800" },
-  { tag: t.heading3, fontSize: "1.15em", fontWeight: "700" },
-  { tag: t.heading4, fontSize: "1.05em", fontWeight: "700" },
+  { tag: t.heading1, fontWeight: "800" },
+  { tag: t.heading2, fontWeight: "800" },
+  { tag: t.heading3, fontWeight: "700" },
+  { tag: t.heading4, fontWeight: "700" },
   { tag: [t.heading5, t.heading6], fontWeight: "700" },
   { tag: t.strong, fontWeight: "800" },
   { tag: t.emphasis, fontStyle: "italic" },
   { tag: t.strikethrough, textDecoration: "line-through" },
-  { tag: t.link, color: "#3b6cb7", textDecoration: "underline" },
-  { tag: t.monospace, color: "#9a4a1e" },
-  { tag: t.quote, color: "#6d6455", fontStyle: "italic" },
-  { tag: t.list, color: "#33688a" },
-  { tag: t.meta, color: "#8a8271" },
-  { tag: t.processingInstruction, color: "#8a8271" },
-  { tag: t.url, color: "#5a7d9a" },
-  { tag: t.contentSeparator, color: "#8a8271", fontWeight: "700" },
+  // 链接保留专色：它和正文语义不同，且要能一眼看出可点
+  { tag: t.link, color: "#4a7fd0", textDecoration: "underline" },
 ]);
 
 /* ------------------------------ 行前缀正则 ------------------------------ */
@@ -93,13 +101,22 @@ export function createNoteEditor({
     history(),
     drawSelection(),
     syntaxHighlighting(noteHighlight, { fallback: true }),
+    // 即时渲染：光标不在的行隐藏 Markdown 标记、直接显示渲染效果。
+    // 纯视觉层，文档内容始终是 Markdown 原文。
+    livePreview,
     foldGutter(),
     indentOnInput(),
     EditorView.lineWrapping,
     indentUnit.of("    "),
     markdown({ base: markdownLanguage, addKeymap: false }),
     closeBrackets(),
-    autocompletion({ override: [snippetCompletion], icons: false }),
+    autocompletion({
+      // 斜杠菜单放前面：同一位置命中时它优先展示
+      override: [slashCompletion, snippetCompletion],
+      icons: false,
+      // 输入 / 立刻弹，不用等防抖
+      activateOnTyping: true,
+    }),
     search({ top: true }),
     highlightSelectionMatches(),
     placeholder(hint),
@@ -208,7 +225,14 @@ export function createNoteEditor({
     fence: () => insertBlock("```\n\n```", -4),
     table: () => insertBlock("| 列一 | 列二 | 列三 |\n| --- | --- | --- |\n|  |  |  |\n"),
     mathBlock: () => insertBlock("$$\n\n$$", -3),
+    // 工具栏的 mermaid 按钮实际走图形向导（见 notes.js），
+    // 这里保留一个直接插入的兜底，供快捷输入/补全使用。
     mermaid: () => insertBlock("```mermaid\nflowchart LR\n  A --> B\n```"),
+    /** 向导生成的代码直接插入（已经是完整围栏），光标落在代码之后。 */
+    insertMermaidBlock: (code) => {
+      if (!code) return;
+      insertBlock(code);
+    },
     link: () => wrap("[", "](https://)"),
     hr: () => insertBlock("---\n"),
   };
@@ -372,6 +396,94 @@ const SNIPPETS = [
   { label: "math", detail: "块级公式", apply: "$$\n\n$$", cursor: 3 },
   { label: "quote", detail: "引用块", apply: "> 引用内容", cursor: 6 },
 ];
+
+/* ------------------------------ 斜杠菜单（输入 / 触发） ------------------------------ */
+
+/*
+  输入 / 立刻弹出 Markdown 语法清单（用户 2026-12-11 要求）。
+  和上面的 snippetCompletion 的区别：
+    · snippet 靠「行首输入英文单词」触发，得先知道关键字叫什么
+    · 斜杠菜单靠「输入 /」触发，直接列出全部语法，适合记不住的人
+  两者共存：斜杠菜单排在前，选中后回车补齐。
+*/
+const SLASH_ITEMS = [
+  // 顺序按用户指定：粗体、斜体最常用，排在最前
+  { label: "粗体", syntax: "**粗体**", detail: "加粗文字", apply: "**粗体**", cursor: 2, selectFrom: 2, selectTo: 4 },
+  { label: "斜体", syntax: "*斜体*", detail: "倾斜文字", apply: "*斜体*", cursor: 1, selectFrom: 1, selectTo: 3 },
+  { label: "标题 1", syntax: "# ", detail: "一级标题", apply: "# ", cursor: 2 },
+  { label: "标题 2", syntax: "## ", detail: "二级标题", apply: "## ", cursor: 3 },
+  { label: "标题 3", syntax: "### ", detail: "三级标题", apply: "### ", cursor: 4 },
+  { label: "删除线", syntax: "~~删除~~", detail: "删除线文字", apply: "~~删除~~", cursor: 2, selectFrom: 2, selectTo: 4 },
+  { label: "高亮", syntax: "==高亮==", detail: "黄色高亮", apply: "==高亮==", cursor: 2, selectFrom: 2, selectTo: 4 },
+  { label: "无序列表", syntax: "- ", detail: "圆点列表", apply: "- ", cursor: 2 },
+  { label: "有序列表", syntax: "1. ", detail: "编号列表", apply: "1. ", cursor: 3 },
+  { label: "任务清单", syntax: "- [ ] ", detail: "可勾选待办", apply: "- [ ] ", cursor: 6 },
+  { label: "引用", syntax: "> ", detail: "引用块", apply: "> ", cursor: 2 },
+  { label: "代码块", syntax: "```", detail: "围栏代码，可选语言", apply: "```\n\n```", cursor: 4 },
+  { label: "行内代码", syntax: "`代码`", detail: "一段等宽文字", apply: "`代码`", cursor: 1, selectFrom: 1, selectTo: 3 },
+  { label: "公式块", syntax: "$$", detail: "LaTeX 块级公式", apply: "$$\n\n$$", cursor: 3 },
+  { label: "行内公式", syntax: "$x$", detail: "LaTeX 行内公式", apply: "$x$", cursor: 1, selectFrom: 1, selectTo: 2 },
+  { label: "表格", syntax: "| 列 | 列 |", detail: "三列表格骨架", apply: "| 列一 | 列二 | 列三 |\n| --- | --- | --- |\n|  |  |  |\n", cursor: null, cursorEnd: true },
+  { label: "分隔线", syntax: "---", detail: "一条横线", apply: "---\n", cursor: 4 },
+  { label: "链接", syntax: "[文字](url)", detail: "超链接", apply: "[文字](https://)", cursor: 1, selectFrom: 1, selectTo: 3 },
+  { label: "Mermaid 图", syntax: "```mermaid", detail: "打开图形向导", wizard: true },
+];
+
+function slashCompletion(context) {
+  // 只处理「行首或空白之后紧跟 /」的情况，避免把路径里的 / 也弹出来
+  const line = context.state.doc.lineAt(context.pos);
+  const before = context.state.doc.sliceString(line.from, context.pos);
+  const match = before.match(/(^|\s)\/([^\s\/]*)$/);
+  if (!match) return null;
+
+  // / 本身的起点：往回退 match[2] 的长度再退 1（斜杠）
+  const from = context.pos - match[2].length - 1;
+  const query = match[2].toLowerCase();
+
+  const items = SLASH_ITEMS.filter((item) => {
+    if (!query) return true;
+    return item.label.toLowerCase().includes(query)
+      || item.syntax.toLowerCase().includes(query);
+  });
+  if (!items.length) return null;
+
+  return {
+    from,
+    options: items.map((item, index) => ({
+      label: `/${item.label}`,
+      detail: item.syntax,
+      info: item.detail,
+      type: "keyword",
+      // boost 决定列表里的先后（相同查询条件下分数越高越靠前）。
+      // 不加的话 CodeMirror 按 label 字节序排，中文会被排成"标题→表格→粗体"这种乱序。
+      // 这里用数组下标反推，保证 粗体、斜体 这类高频项排在最前。
+      boost: 100 - index,
+      apply: (view, _completion, applyFrom, applyTo) => {
+        // Mermaid 走图形向导，不直接插入代码
+        if (item.wizard) {
+          view.dispatch({ changes: { from: applyFrom, to: applyTo, insert: "" } });
+          const anchorEl = view.dom.closest(".notes-editor")?.querySelector('[data-cmd="mermaid"]');
+          openMermaidWizard({ anchor: anchorEl, insert: (code) => view.noteCommands?.insertMermaidBlock?.(code) });
+          return;
+        }
+        const text = item.apply;
+        const changes = { from: applyFrom, to: applyTo, insert: text };
+        let anchor;
+        if (item.cursorEnd) anchor = applyFrom + text.length;
+        else if (typeof item.cursor === "number") anchor = applyFrom + item.cursor;
+        else anchor = applyFrom + text.length;
+        const next = { changes, selection: { anchor } };
+        // 像 **粗体** 这种，插入后把示例文字选中，直接打字就替换掉
+        if (typeof item.selectFrom === "number") {
+          next.selection = { anchor: applyFrom + item.selectFrom, head: applyFrom + item.selectTo };
+        }
+        view.dispatch(next);
+      },
+    })),
+    // 输入 / 后继续打字可以继续过滤；空格、回车结束
+    validFor: /^[^\s\/]*$/,
+  };
+}
 
 function snippetCompletion(context) {
   const line = context.state.doc.lineAt(context.pos);

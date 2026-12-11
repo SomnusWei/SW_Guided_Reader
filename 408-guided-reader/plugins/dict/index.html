@@ -6,9 +6,28 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>中医辞典</title>
 <style>
+  /*
+    配色统一到阅读器全局令牌（2026-12-10 用户要求）。
+
+    原来这里是独立硬编码的一套深色（#1b1b1f 底 + #8f88e8 紫），
+    和宿主界面完全不是一路，看着像另一个软件的窗口。
+
+    现在照搬 site-ui.css 的令牌值：
+      亮色 = DailyRead（#1976d2 蓝 + 白/浅灰）
+      深色 = Obsidian 夜间（#7f6df2 紫 + #1e1e1e/#161616 灰阶）
+    变量名保持不变，只换值，避免动到下面所有引用点。
+  */
   :root{
-    --bg:#1b1b1f; --panel:#24242a; --panel2:#2c2c34; --line:#3a3a44; --ink:#e6e6ea; --ink2:#9a9aa6;
-    --accent:#8f88e8; --accent2:#b3adff; --hl:#4a4470; --ok:#6fce9c;
+    --bg:#ffffff; --panel:#f8f9fa; --panel2:#ffffff; --line:#e0e0e0; --ink:#1a1a2e; --ink2:#666666;
+    --accent:#1976d2; --accent2:#42a5f5; --hl:#dbeafe; --ok:#4caf50;
+    --shadow:0 1px 3px rgba(0,0,0,.08), 0 4px 12px rgba(0,0,0,.06);
+    --radius:8px;
+  }
+  /* 深色 = Obsidian 夜间灰阶 + 紫色强调（与宿主深色主题一致） */
+  html[data-theme="dark"]{
+    --bg:#1e1e1e; --panel:#202020; --panel2:#262626; --line:#333333; --ink:#dcddde; --ink2:#b3b3b3;
+    --accent:#7f6df2; --accent2:#a88bfa; --hl:#3a3560; --ok:#66bb6a;
+    --shadow:0 1px 3px rgba(0,0,0,.4), 0 4px 12px rgba(0,0,0,.3);
   }
   *{box-sizing:border-box}
   html,body{height:100%}
@@ -18,10 +37,10 @@
     display:flex; flex-direction:column; overflow:hidden;
   }
   header{
-    flex:0 0 auto; padding:10px 16px; background:linear-gradient(180deg,#24242a,#1e1e23);
+    flex:0 0 auto; padding:10px 16px; background:var(--panel);
     border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:center; flex-wrap:wrap;
   }
-  .brand{font-weight:700; font-size:16px; color:var(--accent); letter-spacing:1px; white-space:nowrap}
+  .brand{font-weight:700; font-size:16px; color:var(--accent2); letter-spacing:1px; white-space:nowrap}
   .brand small{font-weight:400; color:var(--ink2); font-size:11px; letter-spacing:0; margin-left:6px}
   .searchbox{flex:1 1 300px; display:flex; gap:6px; min-width:200px; position:relative}
   #q{
@@ -53,14 +72,14 @@
   #side{flex:0 0 272px; min-width:0; border-right:1px solid var(--line); background:var(--panel); display:flex; flex-direction:column; min-height:0}
   #sideHead{
     flex:0 0 auto; padding:8px 12px; font-size:12px; color:var(--ink2);
-    border-bottom:1px solid var(--line); background:#1f1f24;
+    border-bottom:1px solid var(--line); background:var(--panel);
     display:flex; justify-content:space-between; align-items:center; gap:8px;
   }
   #hitList{flex:1 1 auto; overflow-y:auto; overscroll-behavior:contain}
-  .hit{padding:7px 12px; border-bottom:1px solid #2c2c34; cursor:pointer; font-size:14px;
+  .hit{padding:7px 12px; border-bottom:1px solid var(--line); cursor:pointer; font-size:14px;
        display:flex; justify-content:space-between; gap:8px; align-items:baseline;
        min-width:0; overflow:hidden}
-  .hit:hover{background:#2c2c34}
+  .hit:hover{background:var(--panel2)}
   .hit.on{background:#4a4470; border-left:3px solid var(--accent); padding-left:9px}
   .hit .k{font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   .hit .d{font-size:10.5px; color:#9a9aa6; flex:0 0 auto}
@@ -71,7 +90,7 @@
   .art h1{font-size:24px; margin:0 0 4px; color:var(--accent); letter-spacing:1px;
           border-bottom:2px solid var(--accent2); padding-bottom:8px; display:inline-block}
   .art .src{font-size:11.5px; color:#9a9aa6; margin:8px 0 18px; display:flex; gap:10px; align-items:center; flex-wrap:wrap}
-  .art .src .pill{background:#2c2c34; color:var(--accent); padding:1px 8px; border-radius:10px}
+  .art .src .pill{background:var(--panel2); color:var(--accent); padding:1px 8px; border-radius:10px}
   .art .body{white-space:pre-wrap; word-break:break-word; font-size:15px; line-height:1.9}
   .art .body .pn{color:var(--accent2); font-weight:600}
   .acts{display:flex; gap:8px; margin:26px 0 0; padding-top:16px; border-top:1px dashed var(--line); flex-wrap:wrap}
@@ -85,7 +104,12 @@
   .nav a.dis{color:#ccc; cursor:default; text-decoration:none}
 
   .home{padding:30px 26px; max-width:920px; margin:0 auto}
-  .home h2{font-size:18px; color:var(--accent); margin:0 0 6px}
+  /*
+    区块标题用正文色而不是强调色。
+    强调色（深色下 #7f6df2）在近黑底上对比偏弱，做标题会发闷、也抢走
+    本该留给按钮/选中态的注意力。加粗正文色更符合 Obsidian 的层级做法。
+  */
+  .home h2{font-size:18px; color:var(--ink); font-weight:700; margin:0 0 6px}
   .home p.tip{color:var(--ink2); font-size:13px; margin:0 0 20px}
   .cards{display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:12px}
   .card{border:1px solid var(--line); border-radius:10px; padding:13px 14px; background:var(--panel);
@@ -99,12 +123,12 @@
   .chip{padding:4px 12px; background:#fff; border:1px solid var(--line); border-radius:14px;
         background:var(--panel2);
         font-size:13px; cursor:pointer; color:var(--ink)}
-  .chip:hover{border-color:var(--accent); color:var(--accent2); background:#2c2c34}
+  .chip:hover{border-color:var(--accent); color:var(--accent2); background:var(--panel2)}
 
-  #status{flex:0 0 auto; padding:5px 16px; font-size:11.5px; color:#9a9aa6; background:#1f1f24;
+  #status{flex:0 0 auto; padding:5px 16px; font-size:11.5px; color:var(--ink2); background:var(--panel);
           border-top:1px solid var(--line); display:flex; justify-content:space-between; gap:10px}
   #status .rt{color:var(--ok)}
-  .spin{display:inline-block; width:12px; height:12px; border:2px solid #3a3a44; border-top-color:var(--accent);
+  .spin{display:inline-block; width:12px; height:12px; border:2px solid var(--line); border-top-color:var(--accent);
         border-radius:50%; animation:sp .7s linear infinite; vertical-align:-2px; margin-right:6px}
   @keyframes sp{to{transform:rotate(360deg)}}
 
@@ -113,7 +137,7 @@
   .art .body .sec{color:var(--accent); font-weight:600}
 
   ::-webkit-scrollbar{width:9px;height:9px}
-  ::-webkit-scrollbar-thumb{background:#3a3a44; border-radius:5px}
+  ::-webkit-scrollbar-thumb{background:var(--line); border-radius:5px}
   ::-webkit-scrollbar-thumb:hover{background:#4a4a56}
   ::-webkit-scrollbar-track{background:transparent}
 
@@ -124,26 +148,33 @@
     header{padding:8px 10px}
   }
 
-  /* ---- Reader 插件：白天主题（原页面为硬编码深色，这里覆盖主要表面） ---- */
+  /*
+    浅色主题（2026-12-10 改为跟随全局）。
+
+    原来这里是一套米黄纸感（#faf8f3 底 + #5a4fcf 紫），
+    和宿主亮色的白/浅灰 + #1976d2 蓝不是一路。
+    现在统一成 DailyRead 那套：白底、浅灰面板、蓝色强调。
+  */
   html[data-theme="light"]{
-    --bg:#faf8f3; --panel:#ffffff; --panel2:#f1eee7; --line:#ddd6c9;
-    --ink:#23201b; --ink2:#6d675c; --hl:#ffe08a; --ok:#1c8a5e;
-    --accent:#5a4fcf; --accent2:#4638b8;
+    --bg:#ffffff; --panel:#f8f9fa; --panel2:#ffffff; --line:#e0e0e0;
+    --ink:#1a1a2e; --ink2:#666666; --hl:#dbeafe; --ok:#4caf50;
+    --accent:#1976d2; --accent2:#42a5f5;
+    --shadow:0 1px 3px rgba(0,0,0,.08), 0 4px 12px rgba(0,0,0,.06);
   }
-  html[data-theme="light"] header{background:linear-gradient(180deg,#ffffff,#f4f1ea)}
-  html[data-theme="light"] .tabs{background:#f7f4ee !important}
-  html[data-theme="light"] #status{background:#f4f1ea; color:#6d675c}
-  html[data-theme="light"] .hit{border-bottom-color:#eee9df}
-  html[data-theme="light"] .hit:hover{background:#f1eee7}
-  html[data-theme="light"] .hit.on{background:#e7e1ff}
+  html[data-theme="light"] header{background:var(--panel); border-bottom-color:var(--line)}
+  html[data-theme="light"] .tabs{background:transparent !important}
+  html[data-theme="light"] #status{background:var(--panel); color:var(--ink2)}
+  html[data-theme="light"] .hit{border-bottom-color:#f0f0f0}
+  html[data-theme="light"] .hit:hover{background:#f5f7fa}
+  html[data-theme="light"] .hit.on{background:#e3f2fd}
   html[data-theme="light"] .hit .d, html[data-theme="light"] .art .src,
-  html[data-theme="light"] .card .m, html[data-theme="light"] .card .g{color:#6d675c}
-  html[data-theme="light"] mark{background:var(--hl); color:#23201b}
-  html[data-theme="light"] .art .src .pill, html[data-theme="light"] .chip:hover{background:#f1eee7}
-  html[data-theme="light"] .chip{background:#ffffff; color:#3a352c}
-  html[data-theme="light"] .acts button{background:#f7f4ee; color:#3a352c}
-  html[data-theme="light"] .tab{color:#4c4740}
-  html[data-theme="light"] ::-webkit-scrollbar-thumb{background:#d8d2c6}
+  html[data-theme="light"] .card .m, html[data-theme="light"] .card .g{color:var(--ink2)}
+  html[data-theme="light"] mark{background:var(--hl); color:#1a1a2e}
+  html[data-theme="light"] .art .src .pill, html[data-theme="light"] .chip:hover{background:#f0f2f5}
+  html[data-theme="light"] .chip{background:#ffffff; color:#333333; border-color:var(--line)}
+  html[data-theme="light"] .acts button{background:#f5f7fa; color:#333333}
+  html[data-theme="light"] .tab{color:var(--ink2)}
+  html[data-theme="light"] ::-webkit-scrollbar-thumb{background:#d0d0d0}
   html[data-theme="light"] .lt-plugin-bar button{background:#ffffff; color:#3a352c; border-color:#ddd6c9}
 
   .lt-plugin-bar{position:fixed; right:14px; bottom:34px; z-index:20}
@@ -171,7 +202,7 @@
     <option value="full">全文检索</option>
   </select>
 </header>
-<div class="tabs" id="tabs" style="flex:0 0 auto; padding:7px 16px; background:#1f1f24; border-bottom:1px solid var(--line);"></div>
+<div class="tabs" id="tabs" style="flex:0 0 auto; padding:7px 16px; background:var(--panel); border-bottom:1px solid var(--line);"></div>
 
 <main>
   <aside id="side">

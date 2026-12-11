@@ -115,6 +115,29 @@ _SKILL_LIBRARY = re.compile(r"^/api/skills/([^/]+)/library$")
 _SKILL_RESTORE = re.compile(r"^/api/skills/([^/]+)/restore$")
 # 插件静态资源：/plugins/<id>/<相对路径>（只读、白名单、禁穿越）
 _PLUGIN_ASSET = re.compile(r"^/plugins/([a-z][a-z0-9-]{1,31})/(.+)$")
+
+# 插件资源的缓存策略：代码类必须实时，数据类可缓存。
+# 单独成函数便于单测直接调用。
+_PLUGIN_LIVE_SUFFIXES = {".js", ".mjs", ".css", ".html", ".htm"}
+_PLUGIN_DATA_SUFFIXES = {".json", ".png", ".jpg", ".jpeg", ".svg", ".webp", ".woff", ".woff2", ".ttf"}
+
+
+def _plugin_cache_policy(target) -> str:
+    """插件静态资源的 Cache-Control。
+
+    代码类（js/css/html）走 no-store：改完刷新必须立刻生效，
+    否则就是"改了看不见、强刷也没用"（2026-12-11 实际踩过）。
+    其余（词典 JSON、字体、图片）保留 1 小时，避免重复下载。
+    """
+    suffix = str(target).lower().rsplit(".", 1)[-1] if "." in str(target) else ""
+    suffix = f".{suffix}"
+    if suffix in _PLUGIN_LIVE_SUFFIXES:
+        return "no-store"
+    if suffix in _PLUGIN_DATA_SUFFIXES:
+        return "private, max-age=3600"
+    # 未知类型按代码处理，宁可多下几次也不要改完看不见
+    return "no-store"
+
 _PLUGIN_ITEM = re.compile(r"^/api/plugins/([a-z][a-z0-9-]{1,31})$")
 _PLUGIN_ENABLED = re.compile(r"^/api/plugins/([a-z][a-z0-9-]{1,31})/enabled$")
 _TEXTBOOK_CHUNK = re.compile(r"^/api/library/chunk/(\d+)$")
@@ -126,7 +149,23 @@ MAX_MINDMAP_IMAGE_JSON = 12 * 1024 * 1024    # 插入图片：图片 ≤ 8MB
 MAX_MINDMAP_EXPORT_JSON = 40 * 1024 * 1024   # 导出白板：PNG ≤ 24MB
 
 # 自定义快捷键：动作 → 组合键字符串（如 "Ctrl+Alt+H"），空值=未绑定
-_SHORTCUT_ACTIONS = ("highlight", "underline", "note", "ask_ai", "textbox", "region", "sticky", "toggle_annotations", "toggle_notes")
+# 允许自定义快捷键的动作白名单。
+#
+# 必须与前端 shortcuts-ui.js 的 ACTION 列表逐一对应，否则会出现
+# 「录了快捷键、保存时报 不支持的动作：xxx」——2026-12-11 用户把
+# 「打开/关闭目录」录成 Alt+1 就是这么撞上的：前端有这个动作、
+# app.js 也有对应 case，唯独这里漏了 toggle_outline。
+_SHORTCUT_ACTIONS = (
+    "toggle_outline",       # 打开/关闭目录
+    "highlight",
+    "underline",
+    "note",
+    "ask_ai",
+    "textbox",
+    "region",
+    "toggle_annotations",
+    "toggle_notes",
+)
 _SHORTCUTS_FILENAME = "shortcuts.json"
 
 
@@ -1181,8 +1220,16 @@ def handler_factory(
                 except PluginNotFound as exc:
                     self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
                     return
-                # 插件静态资源按版本不变，允许短期缓存（词典的分块 JSON 重开不用重下）
-                self._file(target, plugin_type, cache_control="private, max-age=3600")
+                # 插件资源按类型分两档缓存（2026-12-11 修）。
+                #
+                # 起因：改了 plugins/mindmap/canvas.js 却没升版本号，
+                # 浏览器按 1 小时缓存一直用旧副本，用户强刷几次都看不到变化。
+                #
+                # 现在：
+                #   代码（.js/.css/.html）→ no-store，改完刷新即生效
+                #   数据（词典分块 JSON、图片等）→ 仍缓存 1 小时，重开不用重下
+                # 判断依据是文件后缀，不是插件名，新插件进来自动适用。
+                self._file(target, plugin_type, cache_control=_plugin_cache_policy(target))
                 return
             self._static(parsed.path, static_root)
 

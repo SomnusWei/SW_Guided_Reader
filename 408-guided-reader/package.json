@@ -33,7 +33,16 @@
     "test:e2e:toolbar-fit": "node tests-e2e/toolbar-fit.mjs",
     "test:e2e:mindmap-bar": "node tests-e2e/mindmap-bar.mjs",
     "test:e2e:annotation-colors": "node tests-e2e/annotation-colors.mjs",
-    "test:e2e:ruler-page-edge": "node tests-e2e/ruler-page-edge.mjs"
+    "test:e2e:ruler-page-edge": "node tests-e2e/ruler-page-edge.mjs",
+    "test:e2e:selection-bubble": "node tests-e2e/selection-bubble.mjs",
+    "test:e2e:annotation-bubble": "node tests-e2e/annotation-bubble.mjs",
+    "test:e2e:toolbar-layout": "node tests-e2e/toolbar-layout.mjs",
+    "test:e2e:annotation-filter": "node tests-e2e/annotation-filter.mjs",
+    "test:e2e:notes-live-preview": "node tests-e2e/notes-live-preview.mjs",
+    "test:e2e:delete-confirm-anchor": "node tests-e2e/delete-confirm-anchor.mjs",
+    "test:e2e:notes-context-menu": "node tests-e2e/notes-context-menu.mjs",
+    "test:e2e:plugin-theme": "node tests-e2e/plugin-theme.mjs",
+    "test:e2e:directory-overlay": "node tests-e2e/directory-overlay.mjs"
   },
   "dependencies": {
     "dompurify": "3.4.14",

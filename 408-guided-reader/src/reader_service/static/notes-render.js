@@ -188,7 +188,11 @@ function sanitizeFragment(content) {
 
 /* ------------------------------ 占位回填 ------------------------------ */
 
-function fillPlaceholders(root, { math, mermaids }) {
+function fillPlaceholders(root, { math, mermaids }, { onlyMath = false, onlyMermaid = false } = {}) {
+  // 分两趟调用：第一趟只放公式（可安全过净化），
+  // 第二趟（净化后）只放 mermaid，避免 data-mermaid-source 被剥掉。
+  const mathList = onlyMermaid ? [] : math;
+  const mermaidList = onlyMath ? [] : mermaids;
   const textNodes = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) textNodes.push(walker.currentNode);
@@ -198,8 +202,8 @@ function fillPlaceholders(root, { math, mermaids }) {
     let remaining = textNode.data;
     while (remaining.length > 0) {
       const next = [
-        ...math.map((candidate) => ({ kind: "math", candidate, index: remaining.indexOf(candidate.placeholder) })),
-        ...mermaids.map((candidate) => ({ kind: "mermaid", candidate, index: remaining.indexOf(candidate.placeholder) })),
+        ...mathList.map((candidate) => ({ kind: "math", candidate, index: remaining.indexOf(candidate.placeholder) })),
+        ...mermaidList.map((candidate) => ({ kind: "mermaid", candidate, index: remaining.indexOf(candidate.placeholder) })),
       ]
         .filter((entry) => entry.index >= 0)
         .sort((left, right) => left.index - right.index)[0];
@@ -335,8 +339,70 @@ export function renderPreview(root, rawSource) {
   const html = instance.parse(markdown);
   const template = document.createElement("template");
   template.innerHTML = html;
-  fillPlaceholders(template.content, scanned);
+
+  /*
+    顺序很关键（2026-12-11 修）：
+      原来是一次性 fillPlaceholders 全部回填，再统净化 ——
+      结果 DOMPurify 把 .note-mermaid 上的 data-mermaid-source 剥掉了
+      （即使设了 ALLOW_DATA_ATTR:true，RETURN_DOM_FRAGMENT 模式下对自定义
+      data-* 仍可能丢），导致 renderMermaidBlocks 用
+      querySelector('.note-mermaid[data-mermaid-source]') 一个都找不到，
+      mermaid 就一直原样显示源码、也不报错。
+
+    改法：先只回填数学（KaTeX 输出，可以过净化），
+    净化完成后再单独插入 mermaid 容器（内容是纯文本 pre，本身安全，
+    且必须在净化之后插入，才能保住 data-mermaid-source）。
+  */
+  /*
+    三步走，绕开 DOMPurify 剥 data-* 的问题：
+
+      1) 净化前把 mermaid 占位符换成一个带唯一 id 的空 <span>
+         （id 用 data-* 以外的写法也不行，所以用 span + id 属性——
+          DOMPurify 保留 id）
+      2) 净化
+      3) 净化后按 id 找到那个 span，替换成真正的 mermaid 容器
+
+    直接用 fillPlaceholders 在净化后插是不行的：
+    净化会重排文本节点，占位符字符串已经找不到了。
+  */
+  fillPlaceholders(template.content, scanned, { onlyMath: true });
+
+  // 把剩余 mermaid 占位符替换成标记 span（净化前）
+  const markerIds = [];
+  {
+    const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    while (walker.nextNode()) textNodes.push(walker.currentNode);
+    for (const node of textNodes) {
+      if (!node.data.includes(NONCE_PREFIX)) continue;
+      const fragment = document.createDocumentFragment();
+      let remaining = node.data;
+      while (remaining.length > 0) {
+        const hits = scanned.mermaids
+          .map((m, i) => ({ m, i, index: remaining.indexOf(m.placeholder) }))
+          .filter((h) => h.index >= 0)
+          .sort((a, b) => a.index - b.index)[0];
+        if (!hits) { fragment.append(document.createTextNode(remaining)); break; }
+        if (hits.index > 0) fragment.append(document.createTextNode(remaining.slice(0, hits.index)));
+        const span = document.createElement("span");
+        const id = `mmd-ph-${hits.i}-${Math.random().toString(36).slice(2, 8)}`;
+        span.id = id;
+        markerIds.push({ id, source: hits.m.source });
+        fragment.append(span);
+        remaining = remaining.slice(hits.index + hits.m.placeholder.length);
+      }
+      node.replaceWith(fragment);
+    }
+  }
+
   const clean = sanitizeFragment(template.content);
+
+  // 净化后按 id 换成 mermaid 容器
+  for (const { id, source } of markerIds) {
+    const span = clean.querySelector(`span[id="${id}"]`);
+    if (!span) continue;
+    span.replaceWith(renderMermaidShell({ source }));
+  }
   // 任务清单 checkbox 保持可点
   for (const box of clean.querySelectorAll("input[data-task-index]")) {
     box.disabled = false;

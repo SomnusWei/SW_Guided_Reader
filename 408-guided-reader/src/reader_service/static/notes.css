@@ -9,9 +9,30 @@
   --muted: var(--t-8a8478);
   --line: var(--t-d3cec1);
   --line-soft: var(--t-e4e0d5);
-  --bar: var(--t-242a27);
-  --bar-ink: var(--t-f4f0e6);
-  --gold: var(--t-dcb26f);
+  /*
+    顶栏底色/字色（用户 2026-12-10 反馈配色不协调）。
+
+    原来写作 --bar: var(--t-242a27)，而 site-ui.css 的深色映射把
+    --t-242a27 反色成了 #b9b9b9 的浅灰 —— 于是深色主题下笔记顶栏
+    变成一条浅灰条，配深色图标和深字，和阅读器的深色顶栏完全割裂。
+
+    --bar / --bar-ink 是"顶栏"这一对语义，无论亮暗主题都该保持
+    「深底 + 浅字」。这里写死，不参与令牌映射。
+    亮色主题用 #242a27（墨绿黑），深色主题用 #181818（压得更沉）。
+  */
+  --bar: #242a27;
+  --bar-ink: #f4f0e6;
+  /*
+    强调色（用户 2026-12-10 反馈图标/按钮与全局不和谐）。
+
+    原来写作 --gold: var(--t-dcb26f)，而 site-ui.css 把这个令牌重映射成了
+    #1976d2（亮色蓝）和 #6a58d8（深色紫）——于是笔记窗口里的图标块、
+    「+ 新建」按钮全变成了蓝色/紫色，和阅读器那套暖金强调色完全不是一路。
+
+    --gold 是"笔记"这个界面的识别色，不参与主题令牌映射，直接写死暖金。
+    亮色主题用 #dcb26f，深色主题略提亮到 #e0b878，避免在近黑底上发闷。
+  */
+  --gold: #dcb26f;
   --gold-deep: var(--t-6b4e20);
   --danger: var(--t-9a3f37);
   --ok: var(--t-3f7a52);
@@ -187,13 +208,54 @@ html[data-theme="dark"] .pane-preview { background: color-mix(in srgb, var(--t-f
 /* ---------- CodeMirror 6 ---------- */
 .cm-editor { height: 100%; background: transparent; }
 .cm-editor.cm-focused { outline: none; }
-.cm-scroller {
+/*
+  正文用比例字体（用户 2026-12-11 指出）：
+  原来整片是等宽字体，中英文都像代码，"即时渲染看似成稿"的意义就没了。
+  等宽只留给代码块（.md-live-code / .md-live-fence / .md-live-code-inline）。
+
+  特异性说明：CodeMirror 会注入自己的基础样式
+      .ͼ1 .cm-scroller { font-family: monospace }
+  它是「类 + 类」= 0,2,0，普通 .cm-scroller（0,1,0）盖不住。
+  所以这里用 .cm-editor .cm-scroller 抬到同一级，且写在后面的样式表里，从而胜出。
+*/
+.cm-editor .cm-scroller {
   overflow-y: auto;
-  font: 13.5px/1.72 var(--mono);
+  font-family: var(--font-ui, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif);
+  font-size: 15px;
+  line-height: 1.78;
   tab-size: 2;
 }
-.cm-content { padding: 12px 0 56px; caret-color: var(--ink); }
-.cm-line { padding: 0 18px; }
+/*
+  内容居中、限制最大行宽（用户 2026-12-11 指出）。
+  原来左右 padding 都是 0，宽屏下一行能拉到整屏宽，长句读起来眼睛要来回扫。
+  760px 约合 38~42 个汉字，是中文长文比较舒服的行宽。
+  用 margin:auto 居中而不是写死左 padding，窗口变窄时左右自然收拢。
+*/
+/*
+  内容居中 + 限制行宽。
+  注意：CodeMirror 的 .cm-scroller 是 flex 容器、.cm-content 是 flex 子项，
+  单纯 margin:0 auto 在 flex 子项上不会居中（会贴左）。
+  必须同时给它 margin-inline:auto 和 min-width:0，
+  并让 scroller 允许子项居中（justify-content 不设 flex-start）。
+*/
+/*
+  居中方案：不给 .cm-content 设 margin（CodeMirror 把它定成 flex:2 1 auto，
+  在 flex 容器里 margin:auto 会被 flex-grow 先吃掉，等于没写），
+  而是给 .cm-content 一个"左右各占一半剩余空间"的 padding —— 用 clamp 实现。
+
+  更简单的做法是限制宽度并让它以 flex 子项身份居中：
+  把 .cm-content 的 flex 改成 0 1 760px，再用 auto margin 顶。
+  这里选后者，可读性更好。
+*/
+.cm-editor .cm-content {
+  flex: 0 1 760px;
+  min-width: 0;
+  margin-left: auto;
+  margin-right: auto;
+  padding: 20px 0 56px;
+  caret-color: var(--ink);
+}
+.cm-line { padding: 0 24px; }
 .cm-cursor, .cm-dropCursor { border-left: 2px solid var(--gold-deep); }
 /* 深色模式下光标改纯白：浅金/浅棕在深底上对比不足，容易看不见。
    注意不能用 var(--t-ffffff)——该 token 在深色主题里被反色成 #0f0f0f。 */
@@ -382,3 +444,866 @@ body[data-embed="1"] .toolbar { padding: 4px 8px; }
 ::-webkit-scrollbar-thumb { background: var(--t-cec8ba); border: 2px solid transparent; border-radius: 6px; background-clip: content-box; }
 ::-webkit-scrollbar-thumb:hover { background: var(--t-b8b1a1); background-clip: content-box; }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* ===========================================================================
+   即时渲染视觉层 —— 对齐 Obsidian 阅读视图（2026-12-11 重做）
+   ---------------------------------------------------------------------------
+   参照用户给的 Obsidian 截图，主要差别：
+     · 标题层级更分明（h1 最大 1.9em，h2 1.55em，逐级收窄）
+     · 有序列表的序号要可见且加粗，不能隐藏
+     · 多层列表按层级缩进，圆点逐层变小变淡
+     · 行内代码用绿色文字 + 淡绿底（Obsidian 的辨识标志）
+     · 链接紫色、下划线细
+   =========================================================================== */
+
+/* ---- 标题：更大、更分明 ---- */
+.cm-line.md-live-h1 {
+  font-size: 1.9em; font-weight: 800; line-height: 1.35;
+  padding-top: .4em; padding-bottom: .15em;
+}
+.cm-line.md-live-h2 {
+  font-size: 1.55em; font-weight: 800; line-height: 1.4;
+  padding-top: .5em; padding-bottom: .1em;
+}
+.cm-line.md-live-h3 {
+  font-size: 1.28em; font-weight: 700; line-height: 1.45;
+  padding-top: .4em;
+}
+.cm-line.md-live-h4 { font-size: 1.1em; font-weight: 700; line-height: 1.55; padding-top: .3em; }
+.cm-line.md-live-h5 { font-size: 1em; font-weight: 700; }
+.cm-line.md-live-h6 { font-size: .95em; font-weight: 700; }
+
+/* ---- 引用：左侧竖条 + 灰字 ---- */
+.cm-line.md-live-quote {
+  border-left: 3px solid color-mix(in srgb, currentColor 22%, transparent);
+  padding-left: .9em;
+  margin: .15em 0;
+  color: color-mix(in srgb, currentColor 72%, transparent);
+}
+
+/* ---- 列表：按层级缩进 + 圆点/空心圆/方块 ---- */
+.cm-line.md-live-list { position: relative; padding-left: 1.7em; }
+.cm-line.md-live-depth-1 { padding-left: 3.4em; }
+.cm-line.md-live-depth-2 { padding-left: 5.1em; }
+.cm-line.md-live-depth-3 { padding-left: 6.8em; }
+.cm-line.md-live-depth-4 { padding-left: 8.5em; }
+
+/* 无序列表圆点：0 层实心，1 层空心，之后更小 */
+.cm-line.md-live-list:not(.md-live-task)::before {
+  content: "•";
+  position: absolute;
+  left: .85em;
+  color: color-mix(in srgb, currentColor 55%, transparent);
+  font-size: 1.05em;
+  line-height: inherit;
+}
+.cm-line.md-live-list.md-live-depth-1:not(.md-live-task)::before {
+  content: "◦";
+  left: 2.55em;
+  font-size: 1.1em;
+}
+.cm-line.md-live-list.md-live-depth-2:not(.md-live-task)::before {
+  content: "▪";
+  left: 4.25em;
+  font-size: .85em;
+}
+.cm-line.md-live-list.md-live-depth-3:not(.md-live-task)::before,
+.cm-line.md-live-list.md-live-depth-4:not(.md-live-task)::before {
+  content: "•";
+  left: 5.95em;
+  font-size: .8em;
+}
+
+/*
+  有序列表：序号原样保留（1. 2. 3.），
+  只用 padding-left 让序号的起点对齐无序列表的圆点位置。
+  绝对不要加 ::before 伪元素——那会和正文里的 "1." 叠成 "• 1. xxx"。
+*/
+.cm-line.md-live-ordered { position: relative; padding-left: 1.7em; }
+.cm-line.md-live-ordered.md-live-depth-1 { padding-left: 3.4em; }
+.cm-line.md-live-ordered.md-live-depth-2 { padding-left: 5.1em; }
+.cm-line.md-live-ordered.md-live-depth-3 { padding-left: 6.8em; }
+.cm-line.md-live-ordered.md-live-depth-4 { padding-left: 8.5em; }
+
+/* ---- 任务清单 ---- */
+.cm-line.md-live-task { position: relative; padding-left: 1.7em; }
+.cm-line.md-live-task.md-live-depth-1 { padding-left: 3.4em; }
+.cm-line.md-live-task::before {
+  content: "";
+  position: absolute;
+  left: .8em; top: .5em;
+  width: .85em; height: .85em;
+  border: 1.5px solid color-mix(in srgb, currentColor 42%, transparent);
+  border-radius: 3px;
+  box-sizing: border-box;
+}
+.cm-line.md-live-task.md-live-depth-1::before { left: 2.5em; }
+
+/* ---- 代码块 ---- */
+.cm-line.md-live-code {
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  font-family: var(--mono);
+  font-size: .92em;
+  padding-left: 1em;
+  border-left: 2px solid color-mix(in srgb, currentColor 14%, transparent);
+}
+.cm-line.md-live-fence {
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  color: color-mix(in srgb, currentColor 48%, transparent);
+  font-family: var(--mono);
+  font-size: .85em;
+}
+
+/* ---- 分隔线 ---- */
+.cm-line.md-live-hr {
+  position: relative;
+  height: 0;
+  padding: 0;
+  margin: .9em 0;
+  border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  line-height: 0;
+  font-size: 0;
+}
+
+/* ---- 表格 ---- */
+.cm-line.md-live-table {
+  font-family: var(--mono);
+  font-size: .92em;
+}
+
+/* ---- 内联样式 ---- */
+.md-live-strong { font-weight: 800; }
+.md-live-em { font-style: italic; }
+.md-live-strike { text-decoration: line-through; opacity: .72; }
+
+.md-live-mark {
+  background: color-mix(in srgb, #e8b62c 32%, transparent);
+  border-radius: 2px;
+  padding: 0 .12em;
+}
+
+/* 行内代码：Obsidian 的标志性绿色 */
+.md-live-code-inline {
+  font-family: var(--mono);
+  font-size: .9em;
+  padding: .1em .36em;
+  color: #67b07a;
+  background: color-mix(in srgb, #67b07a 13%, transparent);
+  border-radius: 4px;
+}
+
+/* ===========================================================================
+   Mermaid 图形向导（2026-12-10）
+   ---------------------------------------------------------------------------
+   给不熟悉 Mermaid 语法的用户一个表单式入口：
+   选图表类型 → 填节点/连线 → 右侧实时看代码 → 插入。
+   视觉与阅读器面板一致：同一套圆角、边框、阴影、字号。
+   =========================================================================== */
+
+.mermaid-wizard {
+  position: fixed;
+  z-index: 900;
+  width: min(720px, calc(100vw - 20px));
+  max-height: calc(100vh - 40px);
+  display: flex;
+  flex-direction: column;
+  background: var(--t-fbf8f1);
+  border: 1px solid var(--t-cdc5b4);
+  border-radius: 12px;
+  box-shadow: 0 16px 44px rgb(52 46 34 / 26%);
+  font: 12px/1.5 var(--font-ui);
+  overflow: hidden;
+}
+
+/* ---- 顶部类型切换 ---- */
+.mermaid-wizard-head {
+  display: flex;
+  gap: 4px;
+  padding: 9px 10px 0;
+  border-bottom: 1px solid var(--t-e5dfd0);
+}
+
+.mermaid-wizard-tab {
+  padding: 7px 13px;
+  color: var(--t-6c604c);
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  font: 12px var(--font-ui);
+  cursor: pointer;
+  transition: color .12s ease, border-color .12s ease;
+}
+.mermaid-wizard-tab:hover { color: var(--t-33302a); }
+.mermaid-wizard-tab.is-active {
+  color: var(--t-315c46);
+  border-bottom-color: var(--t-315c46);
+  font-weight: 700;
+}
+
+/* ---- 主体：左表单右预览 ---- */
+.mermaid-wizard-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+  padding: 14px;
+  overflow: auto;
+  min-height: 0;
+}
+
+/* 窄窗口下改单列，避免两栏都挤扁 */
+@media (max-width: 620px) {
+  .mermaid-wizard-body { grid-template-columns: minmax(0, 1fr); }
+}
+
+.mermaid-wizard-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.mermaid-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.mermaid-field > span {
+  color: var(--t-6c604c);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.mermaid-field input[type="text"],
+.mermaid-field input[type="number"],
+.mermaid-field select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  color: var(--t-33302a);
+  background: var(--t-ffffff);
+  border: 1px solid var(--t-d8d0c0);
+  border-radius: 6px;
+  font: 12px var(--font-ui);
+}
+.mermaid-field input:focus,
+.mermaid-field select:focus {
+  outline: none;
+  border-color: var(--t-315c46);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--t-315c46) 16%, transparent);
+}
+
+/* ---- 可增删的行 ---- */
+.mermaid-repeat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mermaid-repeat-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mermaid-repeat-row > input { flex: 1 1 auto; }
+
+.mermaid-edge-row select { flex: 0 1 30%; }
+.mermaid-edge-row .mermaid-edge-label { flex: 1 1 auto; }
+.mermaid-edge-row .mermaid-when { flex: 0 1 34%; }
+.mermaid-number { flex: 0 0 72px; }
+
+.mermaid-arrow {
+  flex: none;
+  color: var(--t-8b8478);
+  font-size: 13px;
+}
+
+.mermaid-repeat-del {
+  flex: none;
+  width: 22px; height: 22px;
+  padding: 0;
+  color: var(--t-8b8478);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.mermaid-repeat-del:hover:not(:disabled) {
+  color: #c9403a;
+  background: color-mix(in srgb, #c9403a 10%, transparent);
+}
+.mermaid-repeat-del:disabled { opacity: .3; cursor: default; }
+
+.mermaid-add {
+  align-self: flex-start;
+  padding: 4px 9px;
+  color: var(--t-315c46);
+  background: none;
+  border: 1px dashed var(--t-cdc5b4);
+  border-radius: 6px;
+  font: 11.5px var(--font-ui);
+  cursor: pointer;
+}
+.mermaid-add:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--t-315c46) 7%, transparent);
+  border-style: solid;
+}
+.mermaid-add:disabled { opacity: .4; cursor: default; }
+
+/* ---- 右侧代码预览 ---- */
+.mermaid-wizard-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mermaid-wizard-preview-title {
+  margin: 0;
+  color: var(--t-6c604c);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.mermaid-wizard-code {
+  flex: 1 1 auto;
+  min-height: 180px;
+  max-height: 340px;
+  margin: 0;
+  padding: 10px 11px;
+  overflow: auto;
+  color: var(--t-33302a);
+  background: var(--t-f4f0e7);
+  border: 1px solid var(--t-e5dfd0);
+  border-radius: 8px;
+  font: 11.5px/1.6 var(--font-mono, ui-monospace, Consolas, monospace);
+  white-space: pre;
+}
+
+/* ---- 底部 ---- */
+.mermaid-wizard-foot {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--t-e5dfd0);
+}
+
+.mermaid-wizard-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--t-8b8478);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mermaid-wizard-cancel,
+.mermaid-wizard-confirm {
+  padding: 6px 14px;
+  border-radius: 6px;
+  font: 12px var(--font-ui);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.mermaid-wizard-cancel {
+  color: var(--t-6c604c);
+  background: var(--t-f4f0e7);
+  border: 1px solid var(--t-d8d0c0);
+}
+.mermaid-wizard-cancel:hover { background: var(--t-eee4d1); }
+
+.mermaid-wizard-confirm {
+  color: #ffffff;
+  background: var(--t-315c46);
+  border: 1px solid var(--t-315c46);
+  font-weight: 600;
+}
+.mermaid-wizard-confirm:hover:not(:disabled) { filter: brightness(1.08); }
+.mermaid-wizard-confirm:disabled { opacity: .45; cursor: default; }
+
+/* 深色主题：向导跟随阅读器面板配色 */
+html[data-theme="dark"] .mermaid-wizard {
+  background: #202020;
+  border-color: #333333;
+  box-shadow: 0 16px 44px rgb(0 0 0 / 46%);
+}
+html[data-theme="dark"] .mermaid-wizard-head,
+html[data-theme="dark"] .mermaid-wizard-foot { border-color: #333333; }
+html[data-theme="dark"] .mermaid-wizard-field input,
+html[data-theme="dark"] .mermaid-field input,
+html[data-theme="dark"] .mermaid-field select {
+  color: #dcddde;
+  background: #161616;
+  border-color: #3a3a3a;
+}
+html[data-theme="dark"] .mermaid-wizard-code {
+  color: #dcddde;
+  background: #161616;
+  border-color: #333333;
+}
+html[data-theme="dark"] .mermaid-wizard-cancel {
+  color: #dcddde;
+  background: #2a2a2a;
+  border-color: #3a3a3a;
+}
+
+/* ===========================================================================
+   笔记编辑区：深色分层 + 排版质感（2026-12-11）
+   ---------------------------------------------------------------------------
+   用户反馈：深色下编辑区背景和面板几乎同色，看不出"纸面"在哪，
+   文字直接压在纯黑上，边界模糊。
+
+   改法：深色下把编辑区提成一块略亮的"纸"，
+   四周留出窗口底色作为视觉间隙，像一张铺在黑底上的纸。
+   色值取 Obsidian 夜间体系：#1e1e1e 纸面 / #161616 窗口底。
+   =========================================================================== */
+
+html[data-theme="dark"] .pane-edit,
+html[data-theme="dark"] .notes-editor {
+  background: #1e1e1e;
+}
+
+html[data-theme="dark"] body {
+  background: #161616;
+}
+
+/* 分屏时的分隔线：深色下要能看见 */
+html[data-theme="dark"] body[data-layout="split"] .pane-edit {
+  border-right: 1px solid #2f2f2f;
+}
+
+/* 编辑区四周留一条缝，让"纸"浮起来 */
+html[data-theme="dark"] .cm-content {
+  padding-top: 26px;
+  padding-bottom: 64px;
+}
+
+/* 深色下正文对比度略降一档，纯白在黑底上偏刺眼 */
+/*
+  正文颜色（用户 2026-12-11 指定）：
+    深色 → 纯白 #ffffff
+    浅色 → 纯黑 #000000
+
+  原来走的是 --ink 令牌，深色下被映射成 #dcddde 的浅灰，
+  在近黑背景上看着发暗、还带一点冷调子，不够清楚。
+  这里直接写死纯黑纯白，不参与令牌映射。
+
+  !important 是必要的：CodeMirror 会给 .cm-line 挂自己的颜色，
+  而且 site-ui.css 的组件层也可能覆盖，用普通优先级压不住。
+*/
+.cm-editor .cm-scroller,
+.cm-editor .cm-content,
+.cm-editor .cm-line {
+  color: #000000 !important;
+}
+
+html[data-theme="dark"] .cm-editor .cm-scroller,
+html[data-theme="dark"] .cm-editor .cm-content,
+html[data-theme="dark"] .cm-editor .cm-line {
+  color: #ffffff !important;
+}
+
+/*
+  上面的 !important 会让列表圆点、引用竖条这些"辅助装饰"也跟着变成纯色，
+  太抢眼。这里把它们单独调回半透明——正文才是主角。
+*/
+/*
+  圆点颜色。
+  父级 .cm-line 的 color 带 !important 会继承到伪元素，
+  所以这里必须同样带 !important + 更高特异性才能压住。
+  直接给灰阶值（不用 opacity），避免下层背景色透上来带出冷调。
+*/
+.cm-editor .cm-line.md-live-list:not(.md-live-task)::before {
+  color: #9a9a9a !important;
+}
+html[data-theme="dark"] .cm-editor .cm-line.md-live-list:not(.md-live-task)::before {
+  color: #7d7d7d !important;
+}
+
+/* 引用：竖条与文字都降一档，和正文区分开 */
+.cm-line.md-live-quote {
+  color: rgba(0, 0, 0, .72) !important;
+  border-left-color: rgba(0, 0, 0, .22) !important;
+}
+html[data-theme="dark"] .cm-line.md-live-quote {
+  color: rgba(255, 255, 255, .76) !important;
+  border-left-color: rgba(255, 255, 255, .24) !important;
+}
+
+/* 光标行的淡化标记：保持很淡，不要被 !important 拉成纯色 */
+.cm-line .md-live-dim,
+.cm-line .md-live-dim * {
+  color: rgba(0, 0, 0, .34) !important;
+  opacity: .9;
+}
+html[data-theme="dark"] .cm-line .md-live-dim,
+html[data-theme="dark"] .cm-line .md-live-dim * {
+  color: rgba(255, 255, 255, .34) !important;
+}
+
+/* ---- 字体细节：正文行内代码与代码块保持等宽 ---- */
+.cm-line .md-live-code-inline,
+.cm-line.md-live-code,
+.cm-line.md-live-fence {
+  font-family: var(--mono);
+}
+
+/* ---- 浅色下编辑区也留出纸面边界 ---- */
+body[data-layout="edit"] .pane-edit,
+body[data-layout="split"] .pane-edit {
+  padding: 4px 0;
+}
+
+/* ===========================================================================
+   斜杠菜单 / 片段补全弹层（2026-12-11）
+   ---------------------------------------------------------------------------
+   输入 / 弹出的 Markdown 语法清单。
+   CodeMirror 默认弹层是白底小字，和笔记的纸感主题不搭，
+   这里统一成同一套圆角、边框、配色，并让左侧语法提示更醒目。
+   =========================================================================== */
+
+.cm-tooltip.cm-tooltip-autocomplete {
+  background: var(--t-fdfdfa);
+  border: 1px solid var(--t-d8d0c0);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgb(52 46 34 / 18%);
+  padding: 4px;
+  font: 12.5px/1.5 var(--font-ui, system-ui, sans-serif);
+  overflow: hidden;
+}
+
+.cm-tooltip-autocomplete > ul {
+  max-height: 280px;
+  font-family: var(--font-ui, system-ui, sans-serif);
+}
+
+.cm-tooltip-autocomplete > ul > li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+/* 选中项：淡底 + 左侧强调条 */
+.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: color-mix(in srgb, var(--t-315c46) 12%, transparent);
+  color: var(--t-292720);
+  box-shadow: inset 2.5px 0 0 var(--t-315c46);
+}
+
+.cm-tooltip-autocomplete .cm-completionLabel {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--t-292720);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 右侧的语法提示：灰、等宽，一眼能分清"名字"和"语法" */
+.cm-tooltip-autocomplete .cm-completionDetail {
+  flex: 0 0 auto;
+  color: var(--t-8a8478);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-style: normal;
+}
+
+.cm-tooltip-autocomplete .cm-completionMatchedText {
+  color: var(--t-315c46);
+  text-decoration: none;
+  font-weight: 800;
+}
+
+/* 深色主题 */
+html[data-theme="dark"] .cm-tooltip.cm-tooltip-autocomplete {
+  background: #242424;
+  border-color: #3a3a3a;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 46%);
+}
+html[data-theme="dark"] .cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: color-mix(in srgb, #7f6df2 22%, transparent);
+  color: #dcddde;
+  box-shadow: inset 2.5px 0 0 #7f6df2;
+}
+html[data-theme="dark"] .cm-tooltip-autocomplete .cm-completionLabel { color: #dcddde; }
+html[data-theme="dark"] .cm-tooltip-autocomplete .cm-completionDetail { color: #8a8a8a; }
+html[data-theme="dark"] .cm-tooltip-autocomplete .cm-completionMatchedText { color: #9b8cf5; }
+
+/* ===========================================================================
+   编辑区滚动条（2026-12-11）
+   ---------------------------------------------------------------------------
+   深色主题下，CodeMirror 的滚动条还是浅色，在编辑区左/右边缘形成一条刺眼的
+   白线（截图里很明显）。这里统一改成半透明灰，深色下几乎融进背景。
+   =========================================================================== */
+
+.cm-scroller::-webkit-scrollbar { width: 10px; height: 10px; }
+.cm-scroller::-webkit-scrollbar-track { background: transparent; }
+.cm-scroller::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, currentColor 18%, transparent);
+  border: 3px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+}
+.cm-scroller::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, currentColor 32%, transparent);
+  background-clip: padding-box;
+}
+
+/* 深色下再压一档，避免浅灰在近黑背景上过亮 */
+html[data-theme="dark"] .cm-scroller::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, #dcddde 14%, transparent);
+  background-clip: padding-box;
+}
+html[data-theme="dark"] .cm-scroller::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, #dcddde 26%, transparent);
+  background-clip: padding-box;
+}
+
+/* ===========================================================================
+   光标行的 Markdown 标记：淡化而非隐藏（2026-12-11）
+   ---------------------------------------------------------------------------
+   光标停在哪一行，那行的 # ** - 1. 就淡化显示（不透明约 35%），
+   既保留"这里能改语法"的可感知性，又不会在一篇渲染好的文档里
+   突然冒出满行星号（用户截图里那行 **急躁易怒** 就是这个问题）。
+   =========================================================================== */
+
+.cm-line .md-live-dim {
+  opacity: .34;
+  color: color-mix(in srgb, currentColor 70%, transparent);
+  /* 标记本身不该抢走注意力，字号略收一点 */
+  font-size: .94em;
+  transition: opacity .12s ease;
+}
+
+/* 光标真的进到标记里时，恢复正常亮度提示"你正在编辑这一段" */
+.cm-line .md-live-dim .cm-cursor,
+.cm-line .md-live-dim:has(.cm-cursor) {
+  opacity: 1;
+}
+
+/* ===========================================================================
+   笔记列表侧栏：滚动条 + 分隔线（2026-12-11）
+   ---------------------------------------------------------------------------
+   深色下侧栏右侧会出现一条粗白竖条 —— 那是列表容器的滚动条，
+   用的是系统默认浅色皮肤，和 #1e1e1e 的编辑区并排非常刺眼。
+   这里把侧栏滚动条也改成半透明灰，分隔线压暗。
+   =========================================================================== */
+
+.notes-sidebar {
+  scrollbar-width: thin;
+}
+
+.notes-sidebar::-webkit-scrollbar,
+.note-list::-webkit-scrollbar { width: 8px; height: 8px; }
+.notes-sidebar::-webkit-scrollbar-track,
+.note-list::-webkit-scrollbar-track { background: transparent; }
+.notes-sidebar::-webkit-scrollbar-thumb,
+.note-list::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+}
+.notes-sidebar::-webkit-scrollbar-thumb:hover,
+.note-list::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, currentColor 30%, transparent);
+  background-clip: padding-box;
+}
+
+/* 深色下分隔线再压暗一档，避免 1px 浅灰在暗底上像一条亮缝 */
+html[data-theme="dark"] .notes-sidebar {
+  border-right-color: #2a2a2a;
+  background: #181818;
+}
+
+/* ===========================================================================
+   笔记列表右键菜单 + 二次确认弹窗（2026-12-10）
+   ---------------------------------------------------------------------------
+   两件东西共用一套视觉：圆角、边框、阴影、字号都与笔记面板一致。
+   确认框跟随鼠标弹出；菜单贴在右键位置。
+   =========================================================================== */
+
+/* ---- 右键菜单 ---- */
+.note-context-menu {
+  position: fixed;
+  z-index: 950;
+  min-width: 168px;
+  padding: 5px;
+  background: var(--t-fdfdfa);
+  border: 1px solid var(--t-d8d0c0);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgb(52 46 34 / 22%);
+  font: 12.5px/1.4 var(--font-ui, system-ui, sans-serif);
+}
+
+.note-context-item {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  text-align: left;
+  color: var(--t-292720);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.note-context-item:hover,
+.note-context-item:focus-visible {
+  background: color-mix(in srgb, var(--t-315c46) 12%, transparent);
+  outline: none;
+}
+
+/* 危险项：红色，hover 时更明显 */
+.note-context-danger { color: #c9403a; }
+.note-context-danger:hover,
+.note-context-danger:focus-visible {
+  background: color-mix(in srgb, #c9403a 12%, transparent);
+  color: #b0342e;
+}
+
+/* 右键命中的那一行：给个淡底，让用户知道要操作的是哪条 */
+.note-row.ctx-target {
+  background: color-mix(in srgb, var(--t-315c46) 10%, transparent);
+}
+
+/* ---- 二次确认弹窗 ---- */
+.note-confirm {
+  position: fixed;
+  z-index: 960;
+  width: min(300px, calc(100vw - 24px));
+  padding: 13px 14px 11px;
+  background: var(--t-fdfdfa);
+  border: 1px solid var(--t-d8d0c0);
+  border-radius: 10px;
+  box-shadow: 0 14px 38px rgb(52 46 34 / 26%);
+  font: 12.5px/1.55 var(--font-ui, system-ui, sans-serif);
+}
+
+.note-confirm-text {
+  margin: 0 0 11px;
+  color: var(--t-292720);
+  /* 长标题要能换行，不能撑破气泡 */
+  overflow-wrap: anywhere;
+}
+
+.note-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.note-confirm-cancel,
+.note-confirm-ok {
+  padding: 5px 13px;
+  border-radius: 6px;
+  font: 12px var(--font-ui, system-ui, sans-serif);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.note-confirm-cancel {
+  color: var(--t-6c604c);
+  background: var(--t-f4f0e7);
+  border: 1px solid var(--t-d8d0c0);
+}
+.note-confirm-cancel:hover { background: var(--t-eee4d1); }
+
+.note-confirm-ok {
+  color: #ffffff;
+  background: #c9403a;
+  border: 1px solid #c9403a;
+  font-weight: 600;
+}
+.note-confirm-ok:hover { filter: brightness(1.08); }
+
+/* ---- 深色主题 ---- */
+html[data-theme="dark"] .note-context-menu,
+html[data-theme="dark"] .note-confirm {
+  background: #242424;
+  border-color: #3a3a3a;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 50%);
+}
+html[data-theme="dark"] .note-context-item { color: #dcddde; }
+html[data-theme="dark"] .note-context-item:hover,
+html[data-theme="dark"] .note-context-item:focus-visible {
+  background: color-mix(in srgb, #7f6df2 22%, transparent);
+}
+html[data-theme="dark"] .note-context-danger { color: #e8736c; }
+html[data-theme="dark"] .note-context-danger:hover,
+html[data-theme="dark"] .note-context-danger:focus-visible {
+  background: color-mix(in srgb, #e8736c 20%, transparent);
+  color: #f08b85;
+}
+html[data-theme="dark"] .note-row.ctx-target {
+  background: color-mix(in srgb, #7f6df2 18%, transparent);
+}
+html[data-theme="dark"] .note-confirm-text { color: #dcddde; }
+html[data-theme="dark"] .note-confirm-cancel {
+  color: #dcddde;
+  background: #2a2a2a;
+  border-color: #3a3a3a;
+}
+
+/* 深色主题：顶栏比窗口底再深一点，形成层次而不是一条亮缝 */
+html[data-theme="dark"] .notes-header {
+  background: #141414;
+  color: #e8e8e8;
+  border-bottom-color: #2a2a2a;
+}
+
+/* 深色主题：强调色略提亮，避免在近黑底上发闷 */
+html[data-theme="dark"] {
+  --gold: #e0b878;
+}
+html[data-theme="dark"] button.primary {
+  color: #1a1a1a;
+  background: #e0b878;
+}
+html[data-theme="dark"] button.primary:hover {
+  background: #ecc98a;
+}
+html[data-theme="dark"] .notes-mark {
+  color: #1a1a1a;
+}
+
+/* ===========================================================================
+   笔记窗口内的主按钮：跟随暖金强调色（2026-12-10）
+   ---------------------------------------------------------------------------
+   site-ui.css 里 button.primary 用的是全局 --ui-primary（亮色蓝 / 深色紫），
+   而且它比本文件后加载，同特异性下会压过 button.primary 的设定。
+   截图里「+ 新建」一直是蓝色就是这个原因。
+
+   不改 --ui-primary 本身（那是全局主题变量，会波及阅读器所有按钮），
+   只在笔记页的根元素上重定向它 —— 作用域限定在 notes.html。
+   =========================================================================== */
+
+/*
+  特异性说明：site-ui.css 在 :root 上定义 --ui-primary（0,1,0），
+  且它在 notes.css 之后加载。这里必须用同等选择器 :root 并提高一层
+  （html:root = 0,1,1）才能稳稳压过，不受加载顺序影响。
+*/
+html:root {
+  --ui-primary: #dcb26f;
+  --ui-primary-dark: #c99f58;
+  --ui-primary-light: #e8c98f;
+  --ui-on-accent: #1f1a10;
+}
+
+html:root[data-theme="dark"] {
+  --ui-primary: #e0b878;
+  --ui-primary-dark: #c9a261;
+  --ui-primary-light: #ecc98a;
+  --ui-on-accent: #1a1a1a;
+}

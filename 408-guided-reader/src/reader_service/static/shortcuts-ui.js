@@ -3,13 +3,14 @@
 // 绑定持久化在后端 /api/settings/shortcuts（数据目录 shortcuts.json）。
 
 export const SHORTCUT_ACTIONS = [
+  // 目录放在最前面：它是最高频的导航动作，用户明确要求可自定义快捷键。
+  {id: "toggle_outline", label: "打开/关闭目录", hint: "展开或收起整书目录侧栏"},
   {id: "highlight", label: "高亮选中文本", hint: "对当前选中的文字做高亮"},
   {id: "underline", label: "下划线", hint: "对当前选中的文字加下划线"},
   {id: "note", label: "添加笔记", hint: "为当前选中的文字添加笔记"},
   {id: "ask_ai", label: "问 AI", hint: "把当前选中内容交给 AI 解答"},
   {id: "textbox", label: "文本框模式", hint: "在页面上拖拽添加文本框"},
   {id: "region", label: "区域高亮模式", hint: "在页面上拖拽框选区域"},
-  {id: "sticky", label: "便签模式", hint: "在页面上拖拽添加便签"},
   {id: "toggle_annotations", label: "全书批注面板", hint: "打开或关闭左侧全书批注列表"},
   {id: "toggle_notes", label: "笔记抽屉", hint: "打开或关闭笔记抽屉，自动带入当前教材与页码"},
 ];

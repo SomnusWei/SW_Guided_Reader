@@ -78,6 +78,24 @@ function appendLine(parent, line, onRef, onWiki) {
   }
 }
 
+/*
+  引用徽章的短标签（2026-12-11）。
+
+  @{uuid|label} 里的 label 往往是整段原文（生成卡片时自动带的），
+  直接铺进徽章会把节点撑成一整段引文，和正文、关联批注重复三四遍。
+
+  现在徽章只显示一个短标记：[引用] 或 [引用 · 前 12 字…]，
+  完整原文放到 title 里悬停可见，点徽章照样跳回批注。
+*/
+function refChipLabel(label) {
+  const clean = String(label || "").replace(/\s+/g, " ").trim();
+  if (!clean) return "引用";
+  // 只剩标点/空白时也当空处理，避免出现 "[引用 · ，，]"
+  if (!/[\p{L}\p{N}]/u.test(clean)) return "引用";
+  const head = clean.slice(0, 12);
+  return clean.length > 12 ? `引用 · ${head}…` : `引用 · ${head}`;
+}
+
 function decorate(match, onRef, onWiki) {
   if (match[1]) {
     const chip = document.createElement("span");
@@ -85,8 +103,9 @@ function decorate(match, onRef, onWiki) {
     chip.dataset.ann = match[1].toLowerCase();
     chip.setAttribute("role", "button");
     chip.setAttribute("tabindex", "0");
-    chip.title = "跳到这条批注";
-    chip.textContent = match[2] || "引用";
+    const full = String(match[2] || "").replace(/\s+/g, " ").trim();
+    chip.title = full ? `跳到这条批注：${full.slice(0, 120)}` : "跳到这条批注";
+    chip.textContent = refChipLabel(match[2]);
     if (typeof onRef === "function") {
       const fire = (event) => {
         event.preventDefault();
@@ -157,6 +176,16 @@ export function plainPreview(text, limit = 40) {
   const source = String(text || "")
     .replace(new RegExp(REF_SOURCE, "g"), (_all, _id, label) => label || "引用")
     .replace(new RegExp(WIKI_SOURCE, "g"), (_all, label) => label)
+    /*
+      表格与标题标记也要剥（2026-12-11）。
+      AI 回答里大量用表格（| 词 | 含义 |）和二级标题（## 逐层解释），
+      原来这些标记原样进预览，导图侧栏看起来像一堆乱码竖线。
+      表格分隔行（|---|---|）整行丢掉，数据行把竖线换成空格。
+    */
+    .replace(/^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{0,}:?\s*\|?\s*$/gm, "")
+    .replace(/^\s*\|(.*)\|\s*$/gm, (_all, inner) => inner.split("|").map((c) => c.trim()).filter(Boolean).join("  "))
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/^\s*>+\s?/gm, "")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/~~([^~]+)~~/g, "$1")
     .replace(/`([^`]+)`/g, "$1")

@@ -81,56 +81,148 @@
     </section>
 
     <section id="reader" class="reader" hidden>
+      <!--
+        第一层：菜单栏（对齐开发版的 32px 菜单条）。
+        菜单项只做"入口"，具体命令复用下层工具栏已有的按钮，
+        因此不需要为每个菜单项重写一遍逻辑——菜单点击时转发给对应按钮即可。
+      -->
+      <nav class="menubar" aria-label="主菜单">
+        <div class="menubar-left">
+          <div class="menubar-item" data-menu="file">
+            <button type="button" class="menubar-button" aria-expanded="false">文件</button>
+            <div class="menubar-menu" role="menu" hidden>
+              <button type="button" role="menuitem" data-action="library">返回书库</button>
+              <button type="button" role="menuitem" data-action="import">导入 PDF</button>
+              <button type="button" role="menuitem" data-action="export-md">导出笔记</button>
+            </div>
+          </div>
+
+          <div class="menubar-item" data-menu="view">
+            <button type="button" class="menubar-button" aria-expanded="false">视图</button>
+            <div class="menubar-menu" role="menu" hidden>
+              <button type="button" role="menuitem" data-action="outline">目录</button>
+              <button type="button" role="menuitem" data-action="zoom-out">缩小</button>
+              <button type="button" role="menuitem" data-action="zoom-in">放大</button>
+              <button type="button" role="menuitem" data-action="fit-page">适应整页</button>
+              <button type="button" role="menuitem" data-action="fit-width">适应宽度</button>
+            </div>
+          </div>
+
+          <div class="menubar-item" data-menu="annotate">
+            <button type="button" class="menubar-button" aria-expanded="false">批注</button>
+            <div class="menubar-menu" role="menu" hidden>
+              <button type="button" role="menuitem" data-action="annotations">全书批注列表</button>
+              <button type="button" role="menuitem" data-action="marks">本页笔记与标记</button>
+              <button type="button" role="menuitem" data-action="textbox">文本框</button>
+              <button type="button" role="menuitem" data-action="region">区域高亮</button>
+            </div>
+          </div>
+
+          <div class="menubar-item" data-menu="tools">
+            <button type="button" class="menubar-button" aria-expanded="false">工具</button>
+            <div class="menubar-menu" role="menu" hidden>
+              <button type="button" role="menuitem" data-action="search">书内搜索</button>
+              <button type="button" role="menuitem" data-action="cardmap">卡片导图</button>
+              <button type="button" role="menuitem" data-action="notes">笔记</button>
+              <button type="button" role="menuitem" data-action="assistant">问 AI</button>
+              <button type="button" role="menuitem" data-action="bulk-ocr">全书识别文字</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 书名居中（开发版做法） -->
+        <div class="menubar-title">
+          <h1 id="reader-title-top"></h1>
+        </div>
+
+        <!-- 菜单栏右侧不再放设置按钮：工具栏已有同一个入口，重复没有意义。 -->
+      </nav>
+
       <header class="toolbar">
-        <div class="book-heading">
+        <!--
+          书名与"返回书库"已上移到菜单栏。
+          这里保留原元素但隐藏：app.js 仍按 #reader-title / #back-to-library 取引用，
+          直接删会让初始化时报空引用。两个标题由 JS 同步文本。
+        -->
+        <div class="book-heading" hidden>
           <button id="back-to-library" class="back-button" type="button">← 书库</button>
           <div><h1 id="reader-title"></h1></div>
         </div>
-        <div class="reader-page-controls" aria-label="PDF 翻页">
-          <button id="previous-page" class="icon-button" aria-label="上一页">←</button>
-          <label class="page-control"><span class="sr-only">PDF 页码</span><input id="page-number" type="number" min="1" value="1"><span id="page-total">/ 1</span></label>
-          <button id="next-page" class="icon-button" aria-label="下一页">→</button>
+
+        <!--
+          工具栏最左一组（用户指定顺序）：返回书库 → 目录 → 翻页。
+          用 flex 排在一起，窗口再窄也不会被中间的伸缩区挤散。
+        -->
+        <div class="toolbar-leading" aria-label="返回与翻页">
+          <button id="back-to-library-inline" class="back-button" type="button"
+                  title="返回书库">← 书库</button>
+          <button id="outline-toggle" class="outline-toggle" type="button"
+                  aria-expanded="false" aria-label="目录" title="目录（快捷键可在设置里修改）">目录</button>
+          <div class="reader-page-controls" aria-label="PDF 翻页">
+            <button id="previous-page" class="icon-button" aria-label="上一页">‹</button>
+            <label class="page-control"><span class="sr-only">PDF 页码</span><input id="page-number" type="number" min="1" value="1"><span id="page-total">/ 1</span></label>
+            <button id="next-page" class="icon-button" aria-label="下一页">›</button>
+          </div>
         </div>
         <div class="reader-controls" aria-label="阅读器控制">
           <span class="control-divider"></span>
-          <button type="button" id="preparation-status" class="preparation-status">正在读取已保存文字层…</button>
+
+          <!--
+            顺序（用户 2026-12-10 指定）：
+              OCR → 问 AI → 卡片导图 → 文本框 → 区域高亮 → 笔记与标记 → 批注管理 → 笔记
+            说明：
+              · 「卡片导图」由 app.js 动态插到问 AI 之后（见 cardMapMenuButton）
+              · 「笔记与标记」「批注管理」靠右，紧邻缩放组
+              · 搜索与框选保留在 OCR 右侧（用户未要求移动）
+          -->
+          <button type="button" id="preparation-status" class="preparation-status" title="正在读取已保存文字层…">OCR</button>
           <span id="printed-page-edit" hidden><span id="printed-page-label"></span></span>
-          <button id="outline-toggle" class="outline-toggle" type="button" aria-expanded="false" aria-label="目录" title="目录">目录</button>
           <button id="search-toggle" class="marks-toggle" type="button" aria-expanded="false" aria-label="书内搜索" title="书内搜索">⌕</button>
           <button id="visual-select-toggle" class="visual-select-toggle" type="button" aria-pressed="false" aria-label="框选区域解释" title="框选区域解释"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4M9 12h6m-3-3v6"/></svg><span>框选</span></button>
-          <button id="annotation-textbox" class="visual-select-toggle" type="button" aria-pressed="false" title="拖拽画一个文本框">文本框</button>
-          <button id="annotation-region" class="visual-select-toggle" type="button" aria-pressed="false" title="拖拽画一个区域高亮">区域</button>
-          <button id="annotation-sticky" class="visual-select-toggle" type="button" aria-pressed="false" title="拖拽放一张便签">便签</button>
-          <button id="annotations-toggle" class="marks-toggle annotations-toggle" type="button" aria-expanded="false" aria-label="全书批注" title="全书批注"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v10l-6 6H4z"/><path d="M7 8h10M7 12h6"/></svg><span id="annotations-count" class="annotations-count" hidden>0</span></button>
-          <button id="marks-toggle" class="marks-toggle" type="button" aria-expanded="false" aria-label="本页笔记与标记" title="笔记与标记"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4 3h16v12l-6 6H4z"/><path d="M14 21v-6h6M8 8h8M8 12h6"/></svg><span id="marks-count" class="marks-count" hidden>0</span></button>
-          <button id="notes-toggle" class="marks-toggle notes-toggle" type="button" aria-expanded="false" aria-label="笔记" title="笔记（自动带入当前页）"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H17l3 3v14.5A1.5 1.5 0 0 1 18.5 22h-12A1.5 1.5 0 0 1 5 20.5z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></button>
           <button id="assistant-toggle" class="assistant-toggle" type="button" aria-expanded="false" aria-label="问 AI" title="直接向 AI 提问，不必先选文字" hidden>问 AI</button>
+          <button id="annotation-textbox" class="visual-select-toggle" type="button" aria-pressed="false" title="在页面上拖拽画一个文本框" aria-label="文本框">文本框</button>
+          <button id="annotation-region" class="visual-select-toggle" type="button" aria-pressed="false" title="在页面上拖拽画一块区域高亮" aria-label="区域高亮">区域高亮</button>
+          <button id="notes-toggle" class="notes-toggle toolbar-text-button" type="button" aria-expanded="false" aria-label="笔记" title="笔记（自动带入当前页）">笔记</button>
           <div id="reader-more" class="reader-more">
             <button id="reader-more-toggle" type="button" aria-expanded="false" aria-controls="reader-more-menu" aria-label="更多阅读工具" title="更多阅读工具">···</button>
             <div id="reader-more-menu" class="reader-more-menu" role="group" aria-label="更多阅读工具"></div>
           </div>
         </div>
-        <!-- 缩放百分比与设置属于高频控件：独立于可折叠的「更多」菜单，
-             任何窗口宽度 / 系统显示缩放下都常驻工具栏最右，避免被折叠或溢出裁掉。 -->
-        <div id="reader-zoom-settings" class="reader-zoom-settings" role="group" aria-label="缩放与设置">
-          <span class="control-divider"></span>
-          <button id="zoom-out" class="icon-button" aria-label="缩小">−</button>
-          <span class="zoom-control">
-            <input id="zoom-value" type="text" inputmode="decimal" value="100%" aria-label="缩放百分比" title="缩放百分比" autocomplete="off" spellcheck="false">
-            <button id="reading-display-toggle" type="button" aria-label="阅读显示" title="阅读显示" aria-expanded="false" aria-haspopup="dialog" aria-controls="reading-display-menu"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m4 6 4 4 4-4"/></svg></button>
-          </span>
-          <button id="zoom-in" class="icon-button" aria-label="放大">＋</button>
-          <span class="control-divider"></span>
-          <button id="reader-settings" class="icon-button" type="button" aria-label="设置" title="打开设置">⚙</button>
+        <!--
+          工具栏右组（用户 2026-12-10 指定）：
+            「批注管理」「笔记与标记」要紧贴在缩放组左边。
+          所以这两块必须装在同一个 flex 容器里，中间不能有 gap 把它们撑开。
+        -->
+        <div class="toolbar-trailing">
+          <!-- 批注管理 / 笔记与标记：用户要求紧邻缩放组左侧常驻，不参与折叠 -->
+          <div class="reader-marks-actions" role="group" aria-label="批注与笔记">
+            <button id="annotations-toggle" class="marks-toggle annotations-toggle" type="button" aria-expanded="false" aria-label="批注管理" title="批注管理"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v10l-6 6H4z"/><path d="M7 8h10M7 12h6"/></svg><span id="annotations-count" class="annotations-count" hidden>0</span></button>
+            <button id="marks-toggle" class="marks-toggle" type="button" aria-expanded="false" aria-label="本页笔记与标记" title="笔记与标记"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4 3h16v12l-6 6H4z"/><path d="M14 21v-6h6M8 8h8M8 12h6"/></svg><span id="marks-count" class="marks-count" hidden>0</span></button>
+          </div>
+          <!-- 缩放百分比与设置属于高频控件：独立于可折叠的「更多」菜单，
+               任何窗口宽度 / 系统显示缩放下都常驻工具栏最右，避免被折叠或溢出裁掉。 -->
+          <div id="reader-zoom-settings" class="reader-zoom-settings" role="group" aria-label="缩放与设置">
+            <span class="control-divider"></span>
+            <button id="zoom-out" class="icon-button" aria-label="缩小">−</button>
+            <span class="zoom-control">
+              <input id="zoom-value" type="text" inputmode="decimal" value="100%" aria-label="缩放百分比" title="缩放百分比" autocomplete="off" spellcheck="false">
+              <button id="reading-display-toggle" type="button" aria-label="阅读显示" title="阅读显示" aria-expanded="false" aria-haspopup="dialog" aria-controls="reading-display-menu"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m4 6 4 4 4-4"/></svg></button>
+            </span>
+            <button id="zoom-in" class="icon-button" aria-label="放大">＋</button>
+            <span class="control-divider"></span>
+            <button id="reader-settings" class="icon-button" type="button" aria-label="设置" title="打开设置">⚙</button>
+          </div>
         </div>
       </header>
-      <div id="reading-display-menu" class="reading-display-menu" role="dialog" aria-label="阅读显示" hidden>
-        <button type="button" data-reading-fit="width">适应宽度</button>
-        <button type="button" data-reading-fit="page">适应整页</button>
-        <button type="button" data-reading-fit="content" title="按本页内容放大，保留完整原页">适应正文</button>
-        <label><input id="reading-paper" type="checkbox">柔和纸色</label>
-        <label><input id="reading-portrait" type="checkbox">竖屏模式</label>
-      </div>
+        <div id="reading-display-menu" class="reading-display-menu" role="dialog" aria-label="阅读显示" hidden>
+          <button type="button" data-reading-fit="width">适应宽度</button>
+          <button type="button" data-reading-fit="page">适应整页</button>
+          <button type="button" data-reading-fit="content" title="按本页内容放大，保留完整原页">适应正文</button>
+          <label><input id="reading-paper" type="checkbox">柔和纸色</label>
+          <label><input id="reading-portrait" type="checkbox">竖屏模式</label>
+        </div>
+        </div>
+
       <button id="portrait-directory-edge" type="button" aria-label="临时打开目录" title="目录" hidden></button>
       <div id="viewer" class="viewer" tabindex="0" aria-label="PDF 页面">
         <div id="pages" class="pages"></div>
@@ -167,18 +259,26 @@
             <button id="annotations-close" type="button" aria-label="关闭全书批注">×</button>
           </span>
         </div>
-        <div class="annotation-tools" role="group" aria-label="批注工具">
-          <span class="annotation-tool-colors" role="radiogroup" aria-label="新批注颜色">
-            <label title="黄色"><input type="radio" name="annotation-tool-color" value="YELLOW" checked><span class="style-swatch yellow" aria-hidden="true"></span><span class="sr-only">黄色</span></label>
-            <label title="绿色"><input type="radio" name="annotation-tool-color" value="GREEN"><span class="style-swatch green" aria-hidden="true"></span><span class="sr-only">绿色</span></label>
-            <label title="蓝色"><input type="radio" name="annotation-tool-color" value="BLUE"><span class="style-swatch blue" aria-hidden="true"></span><span class="sr-only">蓝色</span></label>
-            <label title="红色"><input type="radio" name="annotation-tool-color" value="RED"><span class="style-swatch red" aria-hidden="true"></span><span class="sr-only">红色</span></label>
-            <label title="紫色"><input type="radio" name="annotation-tool-color" value="PURPLE"><span class="style-swatch purple" aria-hidden="true"></span><span class="sr-only">紫色</span></label>
-            <label class="custom-color-label" title="自定义颜色">
-              <input type="color" id="annotation-tool-custom-color" value="#f2c94c" aria-label="自定义批注颜色">
-              <span class="sr-only">自定义颜色</span>
-            </label>
+        <!--
+          按颜色筛选批注列表（用户 2026-12-10 指定）。
+          原先是「新建批注时选色」，但拖拽画框的批注已经能在气泡里改色，
+          这个调色板就重复了。现在改成筛选器：点一个颜色只看该色批注，
+          可以多选，再点一次取消；全部不选 = 显示全部。
+        -->
+        <div class="annotation-tools" role="group" aria-label="按颜色筛选">
+          <span class="annotation-tool-colors" role="group" aria-label="按颜色筛选批注">
+            <label class="annotation-filter" title="只看黄色批注"><input type="checkbox" name="annotation-filter-color" value="YELLOW"><span class="style-swatch yellow" aria-hidden="true"></span><span class="sr-only">黄色</span></label>
+            <label class="annotation-filter" title="只看绿色批注"><input type="checkbox" name="annotation-filter-color" value="GREEN"><span class="style-swatch green" aria-hidden="true"></span><span class="sr-only">绿色</span></label>
+            <label class="annotation-filter" title="只看蓝色批注"><input type="checkbox" name="annotation-filter-color" value="BLUE"><span class="style-swatch blue" aria-hidden="true"></span><span class="sr-only">蓝色</span></label>
+            <label class="annotation-filter" title="只看红色批注"><input type="checkbox" name="annotation-filter-color" value="RED"><span class="style-swatch red" aria-hidden="true"></span><span class="sr-only">红色</span></label>
+            <label class="annotation-filter" title="只看紫色批注"><input type="checkbox" name="annotation-filter-color" value="PURPLE"><span class="style-swatch purple" aria-hidden="true"></span><span class="sr-only">紫色</span></label>
+            <!-- 橙色：笔记固定用 #ff9300 加高亮，单独一档方便筛出来（用户 2026-12-10 要求）。
+                 筛选键就是颜色字面值 —— annotationTone() 直接拿 annotationColor() 的大写结果比对，
+                 所以 value 必须写 #FF9300，不能写成 "ORANGE" 之类的别名。 -->
+            <label class="annotation-filter" title="只看笔记高亮（橙色）"><input type="checkbox" name="annotation-filter-color" value="#FF9300"><span class="style-swatch orange" aria-hidden="true"></span><span class="sr-only">橙色</span></label>
           </span>
+          <span id="annotation-filter-count" class="annotation-filter-count" hidden></span>
+          <button type="button" id="annotation-filter-clear" class="annotation-filter-clear" hidden>清除筛选</button>
         </div>
         <p class="annotation-tools-hint">拖拽可在页面上画框；Esc 取消。</p>
         <p id="annotations-status" class="outline-status" hidden></p>
@@ -295,7 +395,6 @@
             <button id="notes-panel-close" type="button" aria-label="收起笔记" title="收起笔记">×</button>
           </div>
         </div>
-        <p class="notes-panel-hint">拖动标题栏移动 · 拖边缘调整大小 · 新笔记自动带上当前教材与页码。</p>
         <iframe id="notes-frame" class="notes-frame" title="笔记" referrerpolicy="no-referrer"></iframe>
         <span class="rz rz-n" data-dir="n"></span>
         <span class="rz rz-s" data-dir="s"></span>
@@ -309,13 +408,39 @@
     </section>
       <div id="selection-actions" class="selection-actions" role="toolbar" aria-label="选区操作" hidden>
         <div class="selection-action-row">
+          <!--
+            顺序（用户指定，2026-12-10）：
+              复制 → 高亮 → 下划线 → 笔记 → 卡片导图 → 辞典 → 拼音 → AI
+            其中「卡片导图」由 app.js 动态插入到笔记之后，
+            「辞典 / 拼音」由 plugin-host.js 注入到 #plugin-selection-actions。
+
+            高亮/下划线各拆成两段：
+              · 文字按钮：直接批注，用上次用过的颜色（不做任何弹层）
+              · 后面的小箭头：才展开色板
+            这样"想快速涂一下"和"想换颜色"是两条互不干扰的路径。
+          -->
           <button id="copy-selection" type="button">复制</button>
-          <button id="ask-selection" type="button" disabled title="正在检查 AI 配置">问 AI</button>
+
+          <span class="split-action">
+            <button id="save-highlight" type="button" title="用上次的颜色高亮">高亮</button>
+            <button id="save-highlight-menu" class="split-caret" type="button"
+                    aria-expanded="false" aria-controls="highlight-colors"
+                    aria-label="选择高亮颜色" title="选择高亮颜色">▾</button>
+          </span>
+
+          <span class="split-action">
+            <button id="save-underline" type="button" title="用上次的颜色加下划线">下划线</button>
+            <button id="save-underline-menu" class="split-caret" type="button"
+                    aria-expanded="false" aria-controls="underline-colors"
+                    aria-label="选择下划线颜色" title="选择下划线颜色">▾</button>
+          </span>
+
+          <button id="add-note" type="button" aria-expanded="false">笔记</button>
+
           <!-- 插件动作（词典/拼音…）由 plugin-host.js 按注册表动态注入 -->
           <span id="plugin-selection-actions" class="plugin-actions"></span>
-          <button id="save-highlight" type="button" aria-expanded="false" aria-controls="highlight-colors">高亮</button>
-          <button id="save-underline" type="button" aria-expanded="false" aria-controls="underline-colors">下划线</button>
-          <button id="add-note" type="button" aria-expanded="false">添加笔记</button>
+
+          <button id="ask-selection" type="button" disabled title="正在检查 AI 配置">AI</button>
           <button id="cancel-selection" class="cancel-selection" type="button" aria-label="关闭选区操作">×</button>
         </div>
         <fieldset id="highlight-colors" class="highlight-styles" hidden>
@@ -380,5 +505,7 @@
     <script type="module" src="/app.js"></script>
     <!-- 顶栏防挤压：必须在 app.js 之后，插件菜单由宿主动态渲染后仍能自适应 -->
     <script type="module" src="/toolbar-fit.js"></script>
+    <!-- 菜单栏交互：放在 app.js 之后，转发的点击才能命中已绑定的事件 -->
+    <script type="module" src="/menubar.js"></script>
   </body>
 </html>

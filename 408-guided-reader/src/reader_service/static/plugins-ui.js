@@ -11,9 +11,15 @@ const GRAB_SIDE_EVENT = "lt-ruler-side-change";
 
 function readGrabSide() {
   try {
-    return localStorage.getItem(GRAB_SIDE_KEY) === "right" ? "right" : "left";
+    /*
+      默认贴页面右边（2026-12-11 用户要求，原来默认在左边）。
+      只在用户从未选过时兜底，选过就以 localStorage 为准。
+      注意 plugin-overlay.js 里有一份同样的兜底，两处必须同步改，
+      否则设置页显示「页面右边」、实际滑轨却还在左边。
+    */
+    return localStorage.getItem(GRAB_SIDE_KEY) === "left" ? "left" : "right";
   } catch {
-    return "left";
+    return "right";
   }
 }
 

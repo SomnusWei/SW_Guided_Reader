@@ -29,16 +29,179 @@ import { createPluginHost } from "/plugin-host.js";
 import { createPluginOverlayHost } from "/plugin-overlay.js";
 import { createThemeController } from "/theme.js";
 import { createOnboarding } from "/onboarding.js";
-import { readLayout, writeLayout, LAYOUT_EVENT, isFloatLayout, isLeftDock } from "/assistant-layout.js";
+import { readLayout, writeLayout, LAYOUT_EVENT, isFloatLayout, isLeftDock,
+  isOverlayLayout, isOverlayOrFloat } from "/assistant-layout.js";
 import { createCardMapPanel } from "/cardmap-panel.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/pdf.worker.mjs";
 const pdfSession = createPdfSession(options => pdfjsLib.getDocument(options));
 
 const elements = Object.fromEntries(
-  ["library-home", "library-empty", "import-input", "book-list", "book-count", "reader", "reader-title", "viewer", "pages", "page-number", "page-total", "previous-page", "next-page", "zoom-out", "zoom-in", "zoom-value", "reader-more", "reader-more-toggle", "reader-more-menu", "preparation-status", "printed-page-edit", "printed-page-label", "outline-toggle", "outline-panel", "outline-close", "outline-status", "outline-tree", "outline-empty", "status", "back-to-library", "search-toggle", "search-panel", "search-close", "search-form", "search-query", "search-coverage", "search-results", "search-empty", "marks-toggle", "marks-count", "marks-panel", "marks-page", "marks-list", "marks-empty", "marks-close", "assistant-toggle", "assistant-panel", "assistant-resize-handle", "assistant-expand", "assistant-title", "assistant-model", "assistant-model-lock", "assistant-close", "assistant-context-bar", "assistant-root-switcher", "assistant-back", "assistant-depth", "assistant-close-root", "assistant-breadcrumb", "assistant-children", "assistant-child-list", "assistant-scope", "assistant-first-turn", "assistant-draft-text", "assistant-supplement-label", "assistant-supplement", "assistant-start", "assistant-free-turn", "assistant-free-question", "assistant-free-send", "assistant-free-hint", "assistant-readiness", "assistant-turns", "assistant-empty", "assistant-follow-up", "assistant-question", "assistant-send", "assistant-answer-actions", "assistant-ask-deeper", "assistant-save-excerpt", "assistant-cancel-selection", "selection-actions", "copy-selection", "ask-selection", "save-highlight", "add-note", "cancel-selection", "note-editor", "annotation-note", "save-note", "save-underline", "annotations-toggle", "annotations-count", "annotations-panel", "annotations-close", "annotations-list", "annotations-empty", "annotations-status", "annotations-export", "annotations-sync", "annotation-textbox", "annotation-region", "annotation-sticky", "reader-settings", "outline-import", "assistant-export", "assistant-history", "notes-toggle", "notes-panel", "notes-panel-close", "notes-panel-context", "notes-frame", "notes-panel-pin", "notes-drag-head"]
+  ["library-home", "library-empty", "import-input", "book-list", "book-count", "reader", "reader-title", "viewer", "pages", "page-number", "page-total", "previous-page", "next-page", "zoom-out", "zoom-in", "zoom-value", "reader-more", "reader-more-toggle", "reader-more-menu", "preparation-status", "printed-page-edit", "printed-page-label", "outline-toggle", "outline-panel", "outline-close", "outline-status", "outline-tree", "outline-empty", "status", "back-to-library", "search-toggle", "search-panel", "search-close", "search-form", "search-query", "search-coverage", "search-results", "search-empty", "marks-toggle", "marks-count", "marks-panel", "marks-page", "marks-list", "marks-empty", "marks-close", "assistant-toggle", "assistant-panel", "assistant-resize-handle", "assistant-expand", "assistant-title", "assistant-model", "assistant-model-lock", "assistant-close", "assistant-context-bar", "assistant-root-switcher", "assistant-back", "assistant-depth", "assistant-close-root", "assistant-breadcrumb", "assistant-children", "assistant-child-list", "assistant-scope", "assistant-first-turn", "assistant-draft-text", "assistant-supplement-label", "assistant-supplement", "assistant-start", "assistant-free-turn", "assistant-free-question", "assistant-free-send", "assistant-free-hint", "assistant-readiness", "assistant-turns", "assistant-empty", "assistant-follow-up", "assistant-question", "assistant-send", "assistant-answer-actions", "assistant-ask-deeper", "assistant-save-excerpt", "assistant-cancel-selection", "selection-actions", "copy-selection", "ask-selection", "save-highlight", "save-highlight-menu", "add-note", "cancel-selection", "note-editor", "annotation-note", "save-note", "save-underline", "save-underline-menu", "annotations-toggle", "annotations-count", "annotations-panel", "annotations-close", "annotations-list", "annotations-empty", "annotations-status", "annotations-export", "annotations-sync", "annotation-textbox", "annotation-region", "reader-settings", "outline-import", "assistant-export", "assistant-history", "notes-toggle", "notes-panel", "notes-panel-close", "notes-panel-context", "notes-frame", "notes-panel-pin", "notes-drag-head"]
     .map((id) => [id, document.getElementById(id)]),
 );
+
+
+// ===========================================================================
+// 右侧面板 · 抽屉式切换（用户 2026-12-10 定）
+// ===========================================================================
+// 约定：所有贴右侧弹出的浮层面板都遵守同一条规则——
+//   · 同一时刻只显示一个面板（互斥）
+//   · 窗口右侧边缘竖排一列标签，点哪个就开哪个，再点一次收起
+//   · 打开的标签高亮，其余淡显
+//
+// 为什么不做"依次向左排开"：
+//   实测 1024px 宽下开三个面板需要 320+320+390 = 1030px，
+//   排不开；硬排会出屏或被窗口裁掉。抽屉式在任何宽度下都成立，
+//   也符合用户说的"像手机 App 侧边栏那样点选"。
+//
+// 实现：不侵入各面板原有的开关逻辑，只用一个总控函数 ensureSinglePanel(id)——
+// 打开某个面板时把其它面板关掉，并同步标签高亮。
+const RIGHT_PANELS = [
+  { id: "annotations-panel", label: "批注", icon: "❏" },
+  { id: "marks-panel", label: "标记", icon: "▤" },
+  { id: "search-panel", label: "搜索", icon: "⌕" },
+  /*
+    笔记不在标签条里（用户 2026-12-10 要求）。
+
+    它是"大工作区"型面板 —— 用户经常把它拖大、并排摆着写长内容，
+    和批注/搜索这种"看一眼就关"的侧栏性质不同。
+    现在统一从工具栏的笔记按钮打开（OCR → 框选 → 卡片导图 → 笔记 → ···），
+    标签条只留轻量侧栏，语义更清楚。
+
+    注意：从这张表移除后，它不再参与"同时只开一个面板"的抽屉互斥。
+    笔记面板本来就允许与其它侧栏共存（一边看批注一边写笔记是常态），
+    这样反而更符合实际用法。
+  */
+  /*
+    问 AI 从工具栏挪到这里（用户 2026-12-10 要求）。
+    它和其余三个一样用 hidden 属性开关（setAssistantPanelOpen 里
+    elements["assistant-panel"].hidden = !open），所以能直接进这套抽屉逻辑。
+  */
+  { id: "assistant-panel", label: "AI", icon: "✦" },
+];
+
+/** 读取面板当前是否展开。 */
+function isPanelOpen(id) {
+  const el = document.getElementById(id);
+  return Boolean(el && !el.hidden);
+}
+
+/**
+ * 打开一个面板并收起其它；（同一面板再次调用则收起自己）。
+ * 现在所有面板都在最右侧同一位置展开——因为同时只会有一个。
+ */
+function focusRightPanel(id, { toggle = false } = {}) {
+  const wasOpen = isPanelOpen(id);
+  if (toggle && wasOpen) {
+    const el = document.getElementById(id);
+    if (el) el.hidden = true;
+  } else {
+    for (const panel of RIGHT_PANELS) {
+      if (panel.id === id) continue;
+      const el = document.getElementById(panel.id);
+      if (el && !el.hidden) el.hidden = true;
+    }
+    const el = document.getElementById(id);
+    if (el) {
+      el.hidden = false;
+      // 全部贴在同一个位置：右边的 14px
+      el.style.removeProperty("--panel-offset");
+    }
+  }
+  syncPanelTabs();
+}
+
+/** 同步边缘标签的高亮状态。 */
+function syncPanelTabs() {
+  const rail = document.getElementById("panel-rail");
+  if (!rail) return;
+  for (const button of rail.querySelectorAll("button[data-panel]")) {
+    const open = isPanelOpen(button.dataset.panel);
+    button.classList.toggle("is-active", open);
+    button.setAttribute("aria-pressed", open ? "true" : "false");
+  }
+}
+
+/** 在窗口右边竖着造一列面板标签。 */
+function buildPanelRail() {
+  if (document.getElementById("panel-rail")) return;
+  const rail = document.createElement("div");
+  rail.id = "panel-rail";
+  rail.className = "panel-rail";
+  rail.setAttribute("role", "tablist");
+  rail.setAttribute("aria-label", "右侧面板");
+
+  for (const panel of RIGHT_PANELS) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.panel = panel.id;
+    button.className = "panel-rail-tab";
+    button.setAttribute("role", "tab");
+    button.setAttribute("aria-pressed", "false");
+    button.title = panel.label;
+    button.innerHTML = `<span class="panel-rail-icon" aria-hidden="true">${panel.icon}</span>`
+      + `<span class="panel-rail-label">${panel.label}</span>`;
+    button.addEventListener("click", () => {
+      // 走各面板自己的开合逻辑，保证 aria-expanded、数据加载等副作用不丢
+      const existing = document.getElementById(panel.id);
+      if (!existing) return;
+      if (!existing.hidden) {
+        // 已开 → 收起
+        if (panel.id === "annotations-panel") toggleAnnotationsPanel();
+        else if (panel.id === "assistant-panel") setAssistantPanelOpen(false);
+        else existing.hidden = true;
+        syncPanelTabs();
+        return;
+      }
+      // 未开 → 用面板原有的打开入口（各自带数据加载与互斥处理）
+      switch (panel.id) {
+        case "annotations-panel": toggleAnnotationsPanel(); break;
+        case "marks-panel": elements["marks-toggle"].click(); break;
+        case "search-panel": elements["search-toggle"].click(); break;
+        // AI 面板必须走 setAssistantPanelOpen：它还要处理停靠/悬浮布局、
+        // 面板宽度、viewport 模式等，直接置 hidden=false 会留下一堆错位的样式
+        case "assistant-panel": openAssistantPanel(); break;
+        default: existing.hidden = false;
+      }
+      // 原入口可能顺带开了别的面板，统一收一次
+      for (const other of RIGHT_PANELS) {
+        if (other.id === panel.id) continue;
+        const el = document.getElementById(other.id);
+        if (el && !el.hidden) el.hidden = true;
+      }
+      syncPanelTabs();
+    });
+    rail.append(button);
+  }
+
+  document.getElementById("reader")?.append(rail);
+  syncPanelTabs();
+
+  // 各面板的开关散落在十几处，用 MutationObserver 统一同步标签状态，
+  // 比在每个开合分支里手动调用可靠。
+  for (const panel of RIGHT_PANELS) {
+    const el = document.getElementById(panel.id);
+    if (!el) continue;
+    new MutationObserver(() => {
+      // 一旦有面板被打开，其余立刻收起（抽屉语义）
+      if (!el.hidden) {
+        for (const other of RIGHT_PANELS) {
+          if (other.id === panel.id) continue;
+          const node = document.getElementById(other.id);
+          if (node && !node.hidden) node.hidden = true;
+        }
+      }
+      syncPanelTabs();
+    }).observe(el, { attributes: true, attributeFilter: ["hidden"] });
+  }
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", buildPanelRail, { once: true });
+} else {
+  buildPanelRail();
+}
 
 // 余额表在模块顶层单独持有：createAssistantModelMenu 会立刻 sync 一次，
 // 此时 state 还没初始化，不能直接在 getter 里读 state。
@@ -138,8 +301,9 @@ const annotationPanel = createAnnotationPanel({
   },
   onDeleted: annotation => {
     const pageIndex = annotationPageIndex(annotation);
-    state.annotationData.set(pageIndex,
-      (state.annotationData.get(pageIndex) || []).filter(value => value.id !== annotation.id));
+    writeAnnotations(pageIndex,
+      (state.annotationData.get(pageIndex) || []).filter(value => value.id !== annotation.id),
+      "panel-delete");
     renderAnnotations(pageIndex);
     updateMarksPanel();
   },
@@ -458,6 +622,14 @@ function startReaderContext() {
     skillStore.refresh().then(() => skillPicker.sync()).catch(() => {});
     annotationPanel.load().catch(() => {});
     state.settings?.load().then(() => state.annotationPanel?.render()).catch(() => {});
+
+    // 打开书时默认展开「批注管理」（用户 2026-12-10 要求）。
+    // 走 toggleAnnotationsPanel() 而不是直接改 hidden，
+    // 因为它顺带处理了与 AI / 目录 / 搜索 / 标记面板的互斥，
+    // 否则会出现两个面板叠在同一侧。
+    // 只在面板当前是收起状态时才打开，避免覆盖用户手动关掉的选择
+    // （同一本书内重新渲染时不重置）。
+    if (elements["annotations-panel"].hidden) toggleAnnotationsPanel();
     startPreparation().catch(error => {
       if (generation !== state.generation) return;
       elements['preparation-status'].textContent = '文字准备暂时不可用';
@@ -607,6 +779,10 @@ function closeReader() {
   setAssistantPanelOpen(false);
   elements["search-toggle"].setAttribute("aria-expanded", "false");
   elements["marks-toggle"].setAttribute("aria-expanded", "false");
+  // 批注面板默认展开，返回书库时必须显式收起，
+  // 否则会浮在书库页上（它和标记/搜索面板一样是 fixed 浮层）。
+  elements["annotations-panel"].hidden = true;
+  elements["annotations-toggle"].setAttribute("aria-expanded", "false");
   elements["library-home"].hidden = false;
   elements.pages.replaceChildren();
   state.outlineRequest += 1;
@@ -1641,11 +1817,45 @@ function renderOutline(payload) {
         fold.textContent = expanded ? "收起" : "展开";
         fold.setAttribute("aria-expanded", String(expanded));
         fold.setAttribute("aria-controls", nested.id);
+
+        /*
+          当前阅读路径上的节点不允许折叠（否则"你在这儿"的高亮会在目录里消失）。
+
+          但原来这里是静默 return —— 按钮写着「收起」、点了毫无反应，
+          看起来就像坏了（用户 2026-12-10 报的就是这个：第七章点不动）。
+
+          现在把这个限制显式暴露出来：
+            · 加 is-locked 类，按钮显示成禁用观感、鼠标变 not-allowed
+            · title / aria-label 说明原因
+            · 点击时不再静默，而是给一次短促的抖动反馈，明确"点了但不允许"
+          已经折叠的节点仍然可以展开（展开是安全的），所以只锁"收起"方向。
+
+          注意锁定状态要在每次渲染时重算：用户翻页后当前章节变了，
+          原来锁着的节点可能就解锁了。
+        */
+        const foldCurrentId = state.currentOutlineId || state.learningChapterId;
+        const locked = expanded && foldCurrentId
+          && isOutlineAncestor(node.outline_node_id, foldCurrentId);
+        if (locked) {
+          fold.classList.add("is-locked");
+          fold.title = "正在阅读本章节，不能收起（避免当前位置在目录里消失）";
+          fold.setAttribute("aria-label", `${fold.title}；当前按钮文字：收起`);
+          fold.setAttribute("aria-disabled", "true");
+        }
+
         fold.addEventListener("click", () => {
           const opening = nested.hidden;
           // The authoritative reading path must never fold away its current item.
           const currentId = state.currentOutlineId || state.learningChapterId;
-          if (!opening && currentId && isOutlineAncestor(node.outline_node_id, currentId)) return;
+          if (!opening && currentId && isOutlineAncestor(node.outline_node_id, currentId)) {
+            // 明确反馈：不折叠，但让用户看到"点了、被拒绝了"
+            fold.classList.remove("is-refused");
+            // 强制回流，让同一个动画能连续触发
+            void fold.offsetWidth;
+            fold.classList.add("is-refused");
+            setTimeout(() => fold.classList.remove("is-refused"), 420);
+            return;
+          }
           nested.hidden = !opening;
           if (opening) state.directoryCollapsed.delete(node.outline_node_id);
           else state.directoryCollapsed.add(node.outline_node_id);
@@ -1874,25 +2084,35 @@ function updatePreparationLabel() {
   const ready = pages.filter((page) => page.status === "READY").length;
   const failed = pages.filter((page) => page.status === "FAILED").length;
   const output = elements["preparation-status"];
-  let text, title, className;
+
+  /*
+    按钮正文固定是「OCR」（用户 2026-12-10 要求）。
+
+    原来这里会把整句"文字层已生成""本页可选 · 12/453 页 · 原书为准"
+    直接写进按钮，工具栏被撑得很长，还挤占其它按钮的空间。
+    现在正文只留两个字，具体情况全部放进 title 悬浮提示：
+    想知道进度或失败页数，鼠标停一下就有。
+  */
+  let text = "OCR";
+  let title;
+  let className;
+
   if (!pages.length) {
-    text = "正在读取已保存文字层…";
+    title = "正在读取已保存文字层…";
     className = "preparation-status";
   } else if (ready + failed === pages.length) {
-    text = failed ? `${ready} 页文字层 · ${failed} 页失败 · 原书为准` : "文字层已生成";
-    title = "OCR 处理完成不代表全文识别无误；可能存在漏字、错字，请以原 PDF 为准。";
+    title = failed
+      ? `文字层：${ready} 页可用，${failed} 页失败。OCR 识别可能有漏字、错字，请以原 PDF 为准。`
+      : "文字层已生成。OCR 识别可能有漏字、错字，请以原 PDF 为准。";
     className = `preparation-status ${failed ? "failed" : "ready"}`;
   } else {
     const current = state.preparation.get(state.currentPage)?.status;
     const pageLabel = current === "READY" ? "本页可选"
       : current === "PREPARING" ? "本页识别中"
       : current === "FAILED" ? "本页文字失败" : "本页待识别";
-    text = `${pageLabel} · ${ready}/${pages.length} 页${current === "READY" ? " · 原书为准" : ""}`;
-    title = "原 PDF 可继续阅读；文字层优先准备当前页。OCR 可能漏字、错字，请以原书为准。";
+    title = `${pageLabel} · 已完成 ${ready}/${pages.length} 页。OCR 可能漏字、错字，请以原书为准。`;
     className = `preparation-status ${current === "FAILED" ? "failed" : ""}`;
   }
-  // Avoid replacing unchanged toolbar text before viewport geometry is read.
-  // Read the actual element so reconnect/retry messages can recover immediately.
   if (output.textContent !== text) output.textContent = text;
   if (title !== undefined && output.title !== title) output.title = title;
   if (output.className !== className) output.className = className;
@@ -2686,11 +2906,15 @@ function claimRightDock(owner) {
 // 布局类集中在这里：停靠（左/右）与悬浮互斥，切换设置时只重跑这一处。
 function applyAssistantLayoutClasses(open, overlayOpen = false) {
   const layout = readLayout();
-  const floating = isFloatLayout(layout);
+  // "floating" 在这里的语义是"不占阅读区列"，
+  // 所以贴右浮层（overlay-right）也算，否则它会被当成停靠、把 PDF 推窄。
+  const floating = isOverlayOrFloat(layout);
   const dockOpen = open && !floating && !overlayOpen;
   elements.reader.classList.toggle("assistant-dock-open", dockOpen);
   elements.reader.classList.toggle("assistant-dock-left", dockOpen && isLeftDock(layout));
   elements.reader.classList.toggle("assistant-float-mode", open && floating);
+  // 贴右浮层单独一个类：CSS 靠它把面板定成固定贴右、满高、不推 PDF
+  elements.reader.classList.toggle("assistant-overlay-right", open && isOverlayLayout(layout));
   elements["assistant-panel"].classList.toggle("assistant-overlay-open", overlayOpen);
   return { layout, floating, dockOpen };
 }
@@ -2698,14 +2922,20 @@ function applyAssistantLayoutClasses(open, overlayOpen = false) {
 function setAssistantPanelOpen(open, { focusViewer = false, overlay = false, reapply = false } = {}) {
   const previousDock = elements.reader.classList.contains("assistant-dock-open");
   const layout = readLayout();
-  const floating = isFloatLayout(layout);
+  const floating = isOverlayOrFloat(layout);
+  const freeFloat = isFloatLayout(layout);
   if (open && !reapply && !floating) claimRightDock("ai");
   if ((!open || floating) && state.assistantExpanded) setAssistantExpanded(false, { animate: false });
   elements["assistant-panel"].hidden = !open;
   const overlayOpen = !floating && open && overlay && elements.reader.clientWidth <= 850
     && !elements.reader.classList.contains("portrait-mode");
   const { dockOpen } = applyAssistantLayoutClasses(open, overlayOpen);
-  if (open && floating) applyAssistantFloatGeometry(layout);
+  /*
+    只有自由悬浮窗才写内联几何（left/top/width/height）。
+    贴右浮层的尺寸和位置全交给 CSS —— 它要跟「全书批注」长得一模一样，
+    写内联会把那套 fixed 定位覆盖掉，变成可拖动的自由窗口。
+  */
+  if (open && freeFloat) applyAssistantFloatGeometry(layout);
   else clearAssistantFloatStyles();
   if (dockOpen) applyAssistantDockWidth(state.assistantDockWidth);
   elements["assistant-toggle"].setAttribute("aria-expanded", String(open));
@@ -3931,6 +4161,32 @@ async function saveAssistantExcerpt() {
   }
 }
 
+/*
+  批注数据的唯一写入口（2026-12-11）。
+
+  为什么要有这个函数：
+    之前我在 upsertAnnotation 里挂了"通知卡片导图"的钩子，
+    以为它是唯一入口 —— 结果 saveAnnotation（保存高亮/笔记）根本不走它，
+    直接 state.annotationData.set(...)，所以新增批注永远通知不到导图。
+    用户表现：打开导图后在 PDF 加批注，左侧列表不变，必须关掉重开。
+
+  现在所有"批注内容变了"的写入都必须走 writeAnnotations，
+  通知就自动带上，不再依赖调用方记得。
+
+  loadPage 那种"从服务端读回来填缓存"不算变更，用 setAnnotationCache，
+  不发通知（否则翻一页就发一条，纯噪音）。
+*/
+function writeAnnotations(pageIndex, values, reason) {
+  state.annotationData.set(pageIndex, values);
+  trimPageDataCaches();
+  notifyCardMapAnnotationsChanged(reason);
+}
+
+function setAnnotationCache(pageIndex, values) {
+  state.annotationData.set(pageIndex, values);
+  trimPageDataCaches();
+}
+
 function upsertAnnotation(annotation) {
   const pageIndex = Number.isInteger(annotation.pdf_page_index) ? annotation.pdf_page_index
     : Number.isInteger(annotation.page_index) ? annotation.page_index : 0;
@@ -3940,8 +4196,7 @@ function upsertAnnotation(annotation) {
   const next = [...values];
   if (existing >= 0) next[existing] = annotation;
   else next.push(annotation);
-  state.annotationData.set(pageIndex, next);
-  trimPageDataCaches();
+  writeAnnotations(pageIndex, next, "upsert");
 }
 
 async function refreshAnnotationPage(pageIndex) {
@@ -3950,8 +4205,8 @@ async function refreshAnnotationPage(pageIndex) {
   if (!revisionId) return [];
   const payload = await api(`/api/revisions/${revisionId}/annotations?page=${pageIndex}`);
   if (state.revision?.id !== revisionId || state.generation !== generation) return [];
-  state.annotationData.set(pageIndex, payload.annotations);
-  trimPageDataCaches();
+  // 从服务端读回来填缓存：不算用户变更，不发通知（否则翻页就是一串噪音）
+  setAnnotationCache(pageIndex, payload.annotations);
   renderAnnotations(pageIndex);
   if (pageIndex === state.currentPage) updateMarksPanel();
   return payload.annotations;
@@ -4207,7 +4462,13 @@ function updateMarksPanel() {
       remove.type = "button";
       remove.className = "mark-remove";
       remove.textContent = "删除这条 AI 笔记";
-      remove.addEventListener("click", () => deleteAnnotation(annotation));
+      remove.addEventListener("click", (event) => {
+        const rect = event?.currentTarget?.getBoundingClientRect?.();
+        const anchor = event?.clientX || event?.clientY
+          ? { x: event.clientX, y: event.clientY }
+          : rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null;
+        deleteAnnotation(annotation, anchor);
+      });
       card.append(remove);
       return card;
     }
@@ -4225,7 +4486,14 @@ function updateMarksPanel() {
     remove.type = "button";
     remove.className = "mark-remove";
     remove.textContent = "删除标记";
-    remove.addEventListener("click", () => deleteAnnotation(annotation));
+    remove.addEventListener("click", (event) => {
+      // 确认框锚点取这次点击的位置，贴着鼠标弹（和批注删除一致）
+      const rect = event?.currentTarget?.getBoundingClientRect?.();
+      const anchor = event?.clientX || event?.clientY
+        ? { x: event.clientX, y: event.clientY }
+        : rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null;
+      deleteAnnotation(annotation, anchor);
+    });
     card.append(remove);
     return card;
   });
@@ -4234,10 +4502,21 @@ function updateMarksPanel() {
   marksPanelSnapshot = snapshot;
 }
 
-async function deleteAnnotation(annotation) {
+/**
+ * 删除标记（标记面板里的「删除标记」）。
+ *
+ * @param {object} annotation 目标标记
+ * @param {{x:number,y:number}|null} anchor 鼠标位置，供确认框贴着弹出
+ *
+ * 2026-12-10 改：原来用 window.confirm —— 系统模态框，位置固定在窗口中央，
+ * 和批注那边跟随鼠标的气泡确认框完全两套。现在统一走 annotationPanel.confirm()，
+ * 样式与位置行为都一致。
+ */
+async function deleteAnnotation(annotation, anchor = null) {
   const question = annotation.source_kind === "AI_SAVED"
     ? "删除这条已保存的 AI 笔记？" : "删除这条标记及其笔记？";
-  if (!window.confirm(question)) return;
+  const ok = await annotationPanel.confirm(question, { confirmLabel: "删除", danger: true, anchor });
+  if (!ok) return;
   const revisionId = state.revision?.id;
   const generation = state.generation;
   const currentReader = () => state.revision?.id === revisionId && state.generation === generation;
@@ -4246,11 +4525,11 @@ async function deleteAnnotation(annotation) {
     await api(`/api/revisions/${revisionId}/annotations/${annotation.id}`, { method: "DELETE" });
     if (!currentReader()) return;
     const pageIndex = annotation.pdf_page_index;
-    state.annotationData.set(
+    writeAnnotations(
       pageIndex,
       (state.annotationData.get(pageIndex) || []).filter((value) => value.id !== annotation.id),
+      "delete",
     );
-    trimPageDataCaches();
     renderAnnotations(pageIndex);
     updateMarksPanel();
     state.annotationPanel?.remove(annotation.id);
@@ -4283,11 +4562,11 @@ async function undoLastAnnotation() {
     await api(`/api/revisions/${revisionId}/annotations/${annotation.id}`, { method: "DELETE" });
     if (!currentReader()) return;
     const pageIndex = annotation.pdf_page_index;
-    state.annotationData.set(
+    writeAnnotations(
       pageIndex,
       (state.annotationData.get(pageIndex) || []).filter((value) => value.id !== annotation.id),
+      "undo",
     );
-    trimPageDataCaches();
     renderAnnotations(pageIndex);
     updateMarksPanel();
     state.annotationPanel?.remove(annotation.id);
@@ -4301,8 +4580,10 @@ function syncAnnotationsBadge() {
   const count = annotationPanel.values.length;
   elements["annotations-count"].textContent = String(count);
   elements["annotations-count"].hidden = count === 0;
+  // 按钮已改名「批注管理」（用户 2026-12-10）；aria-label 跟着改，
+  // 否则读屏软件念的还是旧名字，和界面上的文字对不上。
   elements["annotations-toggle"].setAttribute(
-    "aria-label", `全书批注${count ? `（${count}）` : ""}`,
+    "aria-label", `批注管理${count ? `（${count} 条）` : ""}`,
   );
 }
 
@@ -4475,7 +4756,7 @@ function showSelectionActions(clientX, clientY) {
     animation.cancel();
   }
   elements["selection-actions"].style.removeProperty("pointer-events");
-  for (const id of ["save-highlight", "save-underline", "add-note", "cancel-selection"]) {
+  for (const id of ["save-highlight", "save-highlight-menu", "save-underline", "save-underline-menu", "add-note", "cancel-selection"]) {
     if (elements[id]) elements[id].hidden = Boolean(state.guideSelection);
   }
   elements["selection-actions"].querySelectorAll(".highlight-styles").forEach((node) => { node.hidden = true; });
@@ -4506,6 +4787,18 @@ function positionSelectionActions() {
 
 function hideSelectionActions({ animate = false } = {}) {
   state.guideSelection = null;
+
+  // 气泡收起时把色板一起关掉、箭头状态复位。
+  // 不这么做的话，下次选中文字会看到上次遗留的展开色板。
+  for (const id of ["highlight-colors", "underline-colors"]) {
+    const panel = document.getElementById(id);
+    if (panel) panel.hidden = true;
+  }
+  for (const id of ["save-highlight-menu", "save-underline-menu"]) {
+    const caret = document.getElementById(id);
+    if (caret) caret.setAttribute("aria-expanded", "false");
+  }
+
   const menu = elements["selection-actions"];
   const finalize = () => {
     menu.hidden = true;
@@ -4642,9 +4935,23 @@ async function saveAnnotation(body = null, kind = "HIGHLIGHT", colorOverride = n
       }),
     });
     if (!currentReader()) return;
+
+    /*
+      记住这次用的颜色：下次点"高亮/下划线"文字按钮就直接用它，不再弹色板。
+
+      但 colorOverride 的情况要跳过——
+      笔记固定用橙色 #ff9300，如果也记进"上次高亮色"，
+      用户之后单独点「高亮」就会莫名其妙变成橙色，
+      把两种语义又混在一起了。
+    */
+    if (!colorOverride) {
+      rememberStyle(kind === "UNDERLINE" ? "underline" : "highlight", color);
+    }
+
     const values = state.annotationData.get(selection.pageIndex) || [];
-    state.annotationData.set(selection.pageIndex, [...values, payload.annotation]);
-    trimPageDataCaches();
+    // 保存高亮/笔记/文本框：这条路径原来是直接 set，绕过了所有钩子，
+    // 所以新增批注从来通知不到卡片导图。改走 writeAnnotations。
+    writeAnnotations(selection.pageIndex, [...values, payload.annotation], "save");
     annotationUndoStack.push({ revisionId, annotation: payload.annotation });
     const pageIndex = selection.pageIndex;
     clearSelection();
@@ -5254,6 +5561,35 @@ function openCardMapPanel() {
   announce("卡片导图已打开：选中文字后点「加入卡片导图」或按 Alt+C。");
 }
 
+/*
+  批注变更广播（2026-12-11）。
+
+  问题：用户报「打开卡片导图后，在 PDF 新增/删除批注，导图左侧的批注列表不变」。
+  原因是插件只在收到 lt-plugin-context 时 loadAnnotations() 一次，
+  之后宿主增删批注没有任何通知，插件就一直拿着旧列表。
+
+  这里加一条轻量消息：只要是批注集合变了，就告诉面板重载列表。
+  只重载批注、不重载导图本身 —— 用户正在看的画布不该被打断。
+*/
+function notifyCardMapAnnotationsChanged(reason = "") {
+  /*
+    加了一层防御（2026-12-11）：
+    插件宿主可能在极早期还没创建完（或单元测试沙箱里根本不存在），
+    这时 pluginHost 是 undefined，直接 .isPanelOpen() 会抛 TypeError，
+    把调用方整条保存/删除流程带崩。
+
+    通知只是"顺手刷一下侧栏"，失败了不该影响批注本身落库，
+    所以这里容错返回。
+  */
+  if (typeof pluginHost === "undefined" || !pluginHost?.isPanelOpen) return;
+  try {
+    if (!pluginHost.isPanelOpen()) return;
+    pluginHost.sendToPlugin({ type: "lt-annotations-changed", reason });
+  } catch {
+    /* 面板可能正在关闭/销毁，忽略即可，下次变更会再发 */
+  }
+}
+
 async function addSelectionToCardMap() {
   const selection = currentPluginSelection();
   if (!selection.text || !selection.revisionId) {
@@ -5306,7 +5642,11 @@ cardMapMenuButton.type = "button";
 // 会被挤进 32px 方盒里竖排成两行。
 // 注意：不能用 plugin-menu-entry 这个类名本身——renderMenuEntries() 刷新时会
 // querySelectorAll("button.plugin-menu-entry") 全部移除再重建，会误删本按钮。
-cardMapMenuButton.className = "marks-toggle cardmap-menu-entry";
+// 不能带 marks-toggle 类：screens.css 里
+//   #reader .toolbar :is(.icon-button,.marks-toggle,...) { width:32px; padding:0 }
+// 会把它压成 32×32 的方按钮，"卡片导图"四个字被挤没。
+// 这个按钮现在是工具栏上的文字按钮，用自己的类名即可。
+cardMapMenuButton.className = "cardmap-menu-entry";
 cardMapMenuButton.dataset.cardmapEntry = "true";
 cardMapMenuButton.textContent = "卡片导图";
 cardMapMenuButton.title = "打开与原文同屏的卡片导图（Alt+M）";
@@ -5314,16 +5654,68 @@ cardMapMenuButton.addEventListener("click", () => {
   document.getElementById("reader-more")?.classList.remove("open");
   openCardMapPanel();
 });
-document.getElementById("reader-more-menu")?.prepend(cardMapMenuButton);
+/*
+  挂到工具栏行尾（2026-12-10 调整）。
+
+  原来是 "插到 assistant-toggle 之后" —— 问 AI 的入口挪到右侧标签条后，
+  那个工具栏按钮被 display:none 藏起来了，卡片导图作为它的兄弟节点
+  也跟着不显示，工具栏里就只剩 10 项，宽屏都找不到「卡片导图」。
+
+  改成挂到工具栏的按钮行尾，不再依赖那个被隐藏的锚点。
+*/
+/*
+  卡片导图挂在工具栏，紧跟「框选」之后（用户 2026-12-10 要求：
+  OCR → 框选 → 卡片导图 → 笔记 → ···）。
+
+  原来插在 assistant-toggle 后面，问 AI 移到右侧标签条后那个锚点被
+  display:none 藏了，卡片导图会跟着不显示。改用「框选」当锚点，
+  它是常驻可见的按钮。
+*/
+{
+  const anchor = document.getElementById("visual-select-toggle");
+  const more = document.getElementById("reader-more");
+  const parent = anchor?.parentElement || more?.parentElement;
+  if (parent && anchor) {
+    anchor.insertAdjacentElement("afterend", cardMapMenuButton);
+  } else if (more?.parentElement) {
+    more.parentElement.insertBefore(cardMapMenuButton, more);
+  } else {
+    document.querySelector("#reader .toolbar")?.append(cardMapMenuButton);
+  }
+
+  /*
+    笔记按钮排到卡片导图右边（用户 2026-12-10 要求）。
+    HTML 里它的位置在卡片导图前面，而卡片导图是运行时插进去的，
+    改 HTML 顺序会让两者互相打架，所以这里统一用 JS 挪一次，
+    最终顺序：OCR → 搜索 → 框选 → 卡片导图 → 笔记 → 文本框 → 区域高亮 → ···
+  */
+  const notesBtn = document.getElementById("notes-toggle");
+  if (notesBtn && cardMapMenuButton.parentElement === notesBtn.parentElement) {
+    cardMapMenuButton.insertAdjacentElement("afterend", notesBtn);
+  }
+}
 
 const cardMapSelectionButton = document.createElement("button");
 cardMapSelectionButton.type = "button";
 cardMapSelectionButton.textContent = "加入卡片导图";
+// 打标记便于回归测试与样式定位（这个按钮是动态生成的，没有固定 id）
+cardMapSelectionButton.dataset.cardmapSelection = "true";
 cardMapSelectionButton.title = "把所选文字做成卡片并放进导图（Alt+C）";
 cardMapSelectionButton.addEventListener("click", () => { void addSelectionToCardMap(); });
-// 放进 flex 行内、紧挨「高亮」之前；直接 append 到外层会掉到行外看不见。
-document.querySelector("#selection-actions .selection-action-row")
-  ?.insertBefore(cardMapSelectionButton, document.getElementById("save-highlight"));
+// 放进 flex 行内、紧挨「笔记」之后；直接 append 到外层会掉到行外看不见。
+//
+// 注意：参照节点必须是 .selection-action-row 的**直接子节点**。
+// 拿被包在 .split-action 里的元素当 insertBefore 的参照会抛
+// "The node before which the new node is to be inserted is not a child of this node"，
+// 整个初始化脚本会在这里中断，表现为所有气泡按钮都点不动。
+//
+// 用 insertBefore(node, null) 等价于 append 到末尾，所以必须显式取出
+// 「笔记」的下一个兄弟节点作为参照；没有下一个兄弟时退回 null（追加到行尾）。
+const actionRow = document.querySelector("#selection-actions .selection-action-row");
+const noteButton = document.getElementById("add-note");
+if (actionRow && noteButton) {
+  actionRow.insertBefore(cardMapSelectionButton, noteButton.nextSibling);
+}
 
 window.addEventListener("keydown", (event) => {
   if (!event.altKey || event.ctrlKey || event.metaKey) return;
@@ -5457,30 +5849,84 @@ elements["assistant-save-excerpt"].addEventListener("click", saveAssistantExcerp
 elements["assistant-cancel-selection"].addEventListener("click", () => {
   hideAssistantAnswerActions(true);
 });
-elements["save-highlight"].addEventListener("click", () => {
-  const colors = document.getElementById("highlight-colors");
-  const underlineColors = document.getElementById("underline-colors");
-  if (underlineColors) underlineColors.hidden = true;
-  if (colors.hidden) {
-    colors.hidden = false;
-    elements["save-highlight"].setAttribute("aria-expanded", "true");
-    positionSelectionActions();
-    return;
+// ---------------------------------------------------------------------------
+// 高亮 / 下划线：文字按钮直接批注（用上次的颜色），小箭头才展开色板。
+//
+// 之所以拆开：原来一个按钮要点两次——第一次展开色板、第二次才落笔。
+// 高频操作（反复涂同一个颜色）被这次多余的点击拖慢，而且"我只是想涂一下"
+// 和"我要换个颜色"是两种意图，混在一个按钮上必然要猜。
+// ---------------------------------------------------------------------------
+
+/** 记忆上次用过的颜色（高亮/下划线各自独立）。 */
+function rememberStyle(kind, style) {
+  if (!style) return;
+  try {
+    localStorage.setItem(`reader-last-${kind}-style`, style);
+  } catch (_error) {
+    /* 隐私模式写不进去不影响功能，下次退回默认色 */
   }
-  saveAnnotation();
+}
+
+function lastStyle(kind, fallback) {
+  try {
+    return localStorage.getItem(`reader-last-${kind}-style`) || fallback;
+  } catch (_error) {
+    return fallback;
+  }
+}
+
+/** 打开/关闭某个色板，并同步箭头的展开状态。 */
+function toggleColorMenu(which) {
+  const panels = {
+    highlight: document.getElementById("highlight-colors"),
+    underline: document.getElementById("underline-colors"),
+  };
+  const carets = {
+    highlight: elements["save-highlight-menu"],
+    underline: elements["save-underline-menu"],
+  };
+  const panel = panels[which];
+  const caret = carets[which];
+  if (!panel || !caret) return;
+
+  const willOpen = panel.hidden;
+
+  // 互斥：开一个就关另一个
+  for (const key of Object.keys(panels)) {
+    if (key === which) continue;
+    if (panels[key]) panels[key].hidden = true;
+    if (carets[key]) carets[key].setAttribute("aria-expanded", "false");
+  }
+
+  panel.hidden = !willOpen;
+  caret.setAttribute("aria-expanded", willOpen ? "true" : "false");
+
+  if (willOpen) {
+    // 让色板里的选中项与"上次用的颜色"一致，用户一眼能看出当前是什么
+    const remembered = lastStyle(which, which === "highlight" ? "YELLOW" : "YELLOW");
+    panel.querySelectorAll('input[type="radio"]').forEach((radio) => {
+      radio.checked = radio.value === remembered;
+    });
+    positionSelectionActions();
+  }
+}
+
+// 文字按钮：直接落笔
+elements["save-highlight"].addEventListener("click", () => {
+  saveAnnotation(null, "HIGHLIGHT", lastStyle("highlight", null));
 });
 elements["save-underline"].addEventListener("click", () => {
-  const colors = document.getElementById("underline-colors");
-  const highlightColors = document.getElementById("highlight-colors");
-  highlightColors.hidden = true;
-  elements["save-highlight"].setAttribute("aria-expanded", "false");
-  if (colors.hidden) {
-    colors.hidden = false;
-    elements["save-underline"].setAttribute("aria-expanded", "true");
-    positionSelectionActions();
-    return;
-  }
-  saveAnnotation(null, "UNDERLINE");
+  saveAnnotation(null, "UNDERLINE", lastStyle("underline", null));
+});
+
+// 小箭头：展开色板
+elements["save-highlight-menu"]?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  toggleColorMenu("highlight");
+});
+elements["save-underline-menu"]?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  toggleColorMenu("underline");
 });
 document.querySelectorAll('input[name="underline-style"]').forEach((input) => {
   input.addEventListener("change", () => saveAnnotation(null, "UNDERLINE"));
@@ -5525,11 +5971,6 @@ bindCustomAnnotationColor({
   eyedropperId: "underline-eyedropper",
   apply: (hex) => saveAnnotation(null, "UNDERLINE", hex),
 });
-bindCustomAnnotationColor({
-  pickerId: "annotation-tool-custom-color",
-  eyedropperId: null,
-  apply: (hex) => annotationUI.setColor(hex),
-});
 elements["add-note"].addEventListener("click", () => {
   const opening = elements["note-editor"].hidden;
   elements["note-editor"].hidden = !opening;
@@ -5537,9 +5978,23 @@ elements["add-note"].addEventListener("click", () => {
   positionSelectionActions();
   if (opening) elements["annotation-note"].focus({ preventScroll: true });
 });
+/*
+  笔记高亮固定用橙色（用户 2026-12-10 指定）。
+
+  为什么要单独固定一个色：
+    「笔记」和「高亮」都会在正文上留一道底色，但语义完全不同——
+    · 高亮 = 只是划重点，色板里随便挑（黄/绿/蓝/红/紫）
+    · 笔记 = 带文字说明，要比普通高亮更显眼、一眼能认出来
+  如果笔记也跟着用户上次选的高亮色走，两种东西在页面上就分不清了。
+
+  #ff9300 是暖橙，和批注色板里的黄(#f2c94c 一类)有明显区分，
+  又不至于抢过正文。走 colorOverride 绕开色板，色板本身不动。
+*/
+const NOTE_HIGHLIGHT_COLOR = "#ff9300";
+
 elements["note-editor"].addEventListener("submit", (event) => {
   event.preventDefault();
-  saveAnnotation(elements["annotation-note"].value);
+  saveAnnotation(elements["annotation-note"].value, "HIGHLIGHT", NOTE_HIGHLIGHT_COLOR);
 });
 elements["cancel-selection"].addEventListener("click", clearSelection);
 function toggleAnnotationsPanel() {
@@ -5566,9 +6021,6 @@ elements["annotation-textbox"].addEventListener("click", () => {
 });
 elements["annotation-region"].addEventListener("click", () => {
   annotationUI.setMode(annotationUI.mode === "REGION" ? null : "REGION");
-});
-elements["annotation-sticky"].addEventListener("click", () => {
-  annotationUI.setMode(annotationUI.mode === "NOTE" ? null : "NOTE");
 });
 elements["reader-settings"].addEventListener("click", () => {
   elements["reader-more"].classList.remove("open");
@@ -5777,13 +6229,13 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
   event.stopPropagation();
   switch (action) {
+    case "toggle_outline": elements["outline-toggle"].click(); break;
     case "highlight": saveAnnotation(null, "HIGHLIGHT"); break;
     case "underline": saveAnnotation(null, "UNDERLINE"); break;
     case "note": elements["add-note"].click(); break;
     case "ask_ai": stageAssistantSelection(); break;
     case "textbox": elements["annotation-textbox"].click(); break;
     case "region": elements["annotation-region"].click(); break;
-    case "sticky": elements["annotation-sticky"].click(); break;
     case "toggle_annotations": toggleAnnotationsPanel(); break;
     case "toggle_notes": setNotesPanelOpen(elements["notes-panel"].hidden); break;
     default: return;

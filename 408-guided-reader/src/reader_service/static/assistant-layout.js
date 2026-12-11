@@ -15,6 +15,21 @@ export const LAYOUT_MODES = Object.freeze([
     label: "固定在左侧",
     hint: "停靠到屏幕左侧，阅读区自动让出左侧一列；拖动右边可有限调整宽度。",
   },
+  /*
+    贴右浮层（2026-12-10 新增，用户要求，并设为默认）。
+
+    原来的 dock-right 会占掉阅读区一整列，PDF 被挤窄——
+    读长文档时页面反复重排，视线和滚动位置都被打乱。
+
+    这个模式改成和「全书批注」面板完全一样的形态：
+    固定贴右侧、宽度固定、高度到底，浮在 PDF 之上，PDF 位置和宽度完全不动。
+    不能拖动、不能缩放（要自由摆放就用下面的「悬浮窗口」）。
+  */
+  {
+    value: "overlay-right",
+    label: "浮在右侧（不挤压阅读区）",
+    hint: "和「全书批注」一样浮在阅读内容之上，PDF 不会被推窄或重排。宽度固定，不可拖动。",
+  },
   {
     value: "float",
     label: "悬浮窗口",
@@ -23,13 +38,28 @@ export const LAYOUT_MODES = Object.freeze([
 ]);
 
 const DEFAULT_LAYOUT = Object.freeze({
-  mode: "dock-right",
+  mode: "overlay-right",
   pinned: false,
   geometry: null,
 });
 
+/*
+  isFloatLayout：可拖拽的自由悬浮窗。
+  isOverlayLayout：贴右固定浮层（不推 PDF、不可拖），形态同「全书批注」。
+  两者共同点是"都不占阅读区列"，所以凡是判断"会不会推窄 PDF"的地方
+  应该用 isOverlayOrFloat。
+*/
 export function isFloatLayout(layout) {
   return layout?.mode === "float";
+}
+
+export function isOverlayLayout(layout) {
+  return layout?.mode === "overlay-right";
+}
+
+/** 不占阅读区列的所有模式（浮层 + 贴右浮层）。 */
+export function isOverlayOrFloat(layout) {
+  return isFloatLayout(layout) || isOverlayLayout(layout);
 }
 
 export function isLeftDock(layout) {

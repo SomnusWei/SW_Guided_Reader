@@ -63,6 +63,18 @@
     border-radius: 8px; cursor: pointer;
   }
   .mm-anno:hover { border-color: var(--accent); }
+  /* 保存的 AI 解答：左侧绿色竖条 + AI 徽章，与 PDF 上的 #00f91a 高亮呼应。
+     混在一堆划线里也能一眼认出（用户反馈原先认不出来）。 */
+  .mm-anno.is-ai {
+    border-left: 3px solid #00f91a;
+    background: color-mix(in srgb, #00f91a 7%, var(--bg));
+  }
+  .mm-anno.is-ai:hover { border-color: #00f91a; border-left-color: #00f91a; }
+  .mm-anno-badge {
+    display: inline-block; margin-right: 5px; padding: 0 4px;
+    color: #0b3d10; background: #00f91a; border-radius: 3px;
+    font: 700 9px/1.5 var(--font-ui); vertical-align: 1px;
+  }
   .mm-anno-quote { display: block; font-size: 12px; color: var(--ink); }
   .mm-anno-meta { display: block; margin-top: 3px; font-size: 11px; color: var(--muted); }
   .mm-side-empty { padding: 12px; color: var(--muted); font-size: 12px; }
@@ -84,10 +96,16 @@
   .mm-node.is-root .mm-node-body { background: var(--accent-soft); font-weight: 600; }
   .mm-node.is-editing .mm-node-body { display: none; }
   .mm-node-empty { color: var(--muted); }
+  /*
+    引用徽章（2026-12-11 改小）：
+    label 现在只取前 12 字，所以宽度可以收紧到 108px 左右，
+    放在正文里不会把一行挤断。完整原文在 title 里悬停可见。
+  */
   .mm-ref {
     display: inline-block; padding: 0 5px; margin: 0 1px; border-radius: 5px;
-    background: var(--chip); color: var(--accent); font-size: 12px; white-space: nowrap;
-    max-width: 150px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom;
+    background: var(--chip); color: var(--accent); font-size: 11px; white-space: nowrap;
+    max-width: 110px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom;
+    cursor: pointer;
   }
   .mm-ref.is-missing { color: var(--muted); text-decoration: line-through; }
   .mm-wiki {
@@ -155,12 +173,49 @@
   .mm-detail-body table { border-collapse: collapse; width: 100%; }
   .mm-detail-body th, .mm-detail-body td { border: 1px solid var(--line); padding: 4px 6px; font-size: 12px; }
   .mm-detail-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  /* 颜色色块：自己占一整行，五个并排，不参与外层按钮换行（2026-12-11） */
+  .mm-detail-colors {
+    display: flex; flex-wrap: nowrap; align-items: center; gap: 6px;
+    margin-top: 6px;
+  }
+  .mm-detail-colors .mm-swatch {
+    flex: none; width: 20px; height: 20px; padding: 0;
+    border: 1px solid currentColor; border-radius: 50%;
+    cursor: pointer; transition: transform .1s ease, box-shadow .1s ease;
+  }
+  .mm-detail-colors .mm-swatch:hover { transform: scale(1.12); }
+  /* 当前卡片已用的颜色：加一圈外描边，能看出哪个是选中的 */
+  .mm-detail-colors .mm-swatch.is-active {
+    box-shadow: 0 0 0 2px var(--panel), 0 0 0 3px currentColor;
+  }
   .mm-ref-list { display: flex; flex-direction: column; gap: 5px; }
   .mm-ref-item {
-    padding: 6px 8px; background: var(--bg); border: 1px solid var(--line);
-    border-radius: 7px; cursor: pointer; font-size: 12px;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 7px;
+    font-size: 12px; overflow: hidden;
   }
-  .mm-ref-item.is-missing { color: var(--muted); text-decoration: line-through; }
+  .mm-ref-item.is-missing { color: var(--muted); }
+  /* 折叠头：一行摘要 + ▸ 箭头，点开才铺原文（2026-12-11） */
+  .mm-ref-head {
+    display: flex; align-items: flex-start; gap: 6px; width: 100%;
+    padding: 6px 8px; text-align: left; cursor: pointer;
+    color: inherit; background: transparent; border: 0; font-size: 12px;
+  }
+  .mm-ref-head:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+  .mm-ref-caret { flex: none; opacity: .6; font-size: 10px; line-height: 1.5; }
+  .mm-ref-summary {
+    flex: 1; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .mm-ref-item.is-missing .mm-ref-summary { text-decoration: line-through; }
+  /* 展开的原文：整段可读，带左侧强调线 */
+  .mm-ref-quote {
+    padding: 4px 10px 8px 24px;
+    color: var(--muted); font-size: 11px; line-height: 1.6;
+    white-space: pre-wrap; word-break: break-word;
+    border-left: 2px solid var(--line); margin-left: 12px;
+    max-height: 220px; overflow-y: auto;
+  }
+  .mm-ref-quote[hidden] { display: none; }
   .mm-detail-empty { color: var(--muted); font-size: 12px; }
 
   dialog.mm-dialog {
@@ -268,7 +323,81 @@
   .mm-board-hint {
     position: absolute; left: 12px; bottom: 10px; font-size: 11px;
     color: var(--muted); pointer-events: none;
+    /*
+      文案变长后原来被挤成一列一个字（实测宽度只剩 38px）。
+
+      原因是只用 left + max-width: calc(100% - 24px)：
+      绝对定位元素算百分比宽度时参照最近定位祖先，那个宽度在这里不可靠。
+
+      改成 right 也钉住，用 left+right 直接撑出实际可用宽度，
+      再让它正常换行、最多两行。
+    */
+    right: 12px;
+    line-height: 1.5;
+    word-break: keep-all;
+    overflow-wrap: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
   }
+  /* 白板删除按钮：危险操作用红色描边，平时克制、悬停才明显 */
+  #board-delete.mm-danger {
+    color: #d9534f; border-color: color-mix(in srgb, #d9534f 45%, transparent);
+  }
+  #board-delete.mm-danger:hover {
+    color: #fff; background: #d9534f; border-color: #d9534f;
+  }
+  [data-theme="dark"] #board-delete.mm-danger { color: #f08a86; }
+  [data-theme="dark"] #board-delete.mm-danger:hover { color: #fff; background: #b8413d; border-color: #b8413d; }
+
+  /* ---- 导图切换下拉（自定义，为了在每行放删除按钮） ---- */
+  .mm-graph-picker { position: relative; flex: none; }
+  #graph-picker-toggle {
+    display: flex; align-items: center; gap: 6px;
+    min-width: 0; max-width: 190px;
+    text-align: left;
+  }
+  #graph-picker-label {
+    /* 长标题省略，不撑破工具条（项目全局 UI 约定） */
+    flex: 1; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .mm-caret { flex: none; opacity: .7; font-size: 10px; }
+  #graph-picker-toggle[aria-expanded="true"] .mm-caret { transform: rotate(180deg); }
+
+  .mm-graph-menu {
+    position: absolute; z-index: 40; top: calc(100% + 4px); left: 0;
+    min-width: 220px; max-width: 320px;
+    padding: 4px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    box-shadow: 0 10px 28px rgb(0 0 0 / 28%);
+    max-height: 60vh; overflow-y: auto;
+  }
+  .mm-graph-menu[hidden] { display: none; }
+  .mm-graph-row {
+    display: flex; align-items: stretch; gap: 2px; border-radius: 6px;
+  }
+  .mm-graph-row:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+  .mm-graph-row.is-current { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  /* 切换按钮自己吃满左侧空间 */
+  .mm-graph-pick {
+    flex: 1; min-width: 0; display: flex; align-items: center;
+    padding: 7px 8px; text-align: left;
+    color: var(--ink); background: transparent; border: 0; border-radius: 6px;
+    font-size: 12px; cursor: pointer;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .mm-graph-pick:disabled { cursor: default; opacity: .8; }
+  /* 垃圾桶：平时淡，悬停当前行才变红亮起来 */
+  .mm-graph-del {
+    flex: none; width: 28px; display: flex; align-items: center; justify-content: center;
+    color: var(--muted); background: transparent; border: 0; border-radius: 6px;
+    cursor: pointer; font-size: 13px; opacity: 0; transition: opacity .1s ease, color .1s ease;
+  }
+  .mm-graph-row:hover .mm-graph-del, .mm-graph-del:focus-visible { opacity: 1; }
+  .mm-graph-del:hover { color: #d9534f; background: color-mix(in srgb, #d9534f 16%, transparent); }
+  [data-theme="dark"] .mm-graph-del:hover { color: #f08a86; }
   /* 窄面板（并排卡片导图）：侧栏让位给画布，详情改成覆盖式抽屉，工具栏折行。 */
   body.compact .mm-main { position: relative; }
   body.compact .mm-side { display: none; }
@@ -346,7 +475,19 @@
 </head>
 <body data-theme="light">
   <header class="mm-bar">
-    <select id="graph-select" aria-label="选择导图"></select>
+    <!--
+      导图切换：原生 <select> 换成自定义下拉（2026-12-11）。
+      原因：原生 option 里塞不了按钮，无法在每张导图右侧放「删除」。
+      结构：按钮（显示当前图）+ 绝对定位列表；列表每行左半是切换、右半是垃圾桶。
+    -->
+    <div class="mm-graph-picker" id="graph-picker">
+      <select id="graph-select" aria-label="选择导图" hidden></select>
+      <button id="graph-picker-toggle" type="button" aria-haspopup="listbox" aria-expanded="false">
+        <span id="graph-picker-label">（还没有导图）</span>
+        <span class="mm-caret" aria-hidden="true">▾</span>
+      </button>
+      <div id="graph-picker-menu" class="mm-graph-menu" role="listbox" aria-label="导图列表" hidden></div>
+    </div>
     <button id="graph-new" type="button">＋ 新图</button>
     <button id="graph-sweep" type="button" title="按章节把本书批注摊成一张新导图">从批注生成</button>
     <button id="graph-manage" type="button" title="重命名或删除这张导图">管理</button>
@@ -356,6 +497,7 @@
     <button id="board-layout-toggle" type="button" title="在树状布局与白板画布之间切换">切到白板</button>
     <button id="board-snap-toggle" type="button" aria-pressed="true" title="拖拽卡片时自动对齐其它卡片（按住 Alt 临时关闭）">对齐吸附</button>
     <button id="board-add-group" type="button" title="选中多张卡片后点此成组；未选中时新建空框" hidden>＋ 分组</button>
+    <button id="board-delete" class="mm-danger" type="button" title="删除选中的卡片 / 连线 / 分组（快捷键 Delete）" hidden>删除</button>
     <span id="graph-meta" class="mm-meta"></span>
     <span class="mm-spacer"></span>
     <input id="node-search" type="search" placeholder="搜节点…" aria-label="搜索节点">
@@ -398,7 +540,7 @@
       </svg>
       <div id="mention" class="mm-mention" hidden></div>
       <div id="empty-hint" class="mm-empty" hidden></div>
-      <div id="board-hint" class="mm-board-hint" hidden>空白处拖出框选 · 按住 Shift 拖动平移 · Ctrl+滚轮缩放 · 拖卡片四边中点连线</div>
+      <div id="board-hint" class="mm-board-hint" hidden>空白处拖出框选 · Shift 拖动平移 · Ctrl+滚轮缩放 · 拖卡片四边中点连线 · 选中后按 Delete 或点「删除」</div>
     </section>
 
     <aside id="detail" class="mm-detail" hidden></aside>

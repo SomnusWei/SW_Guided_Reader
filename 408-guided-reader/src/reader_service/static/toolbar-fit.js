@@ -11,12 +11,22 @@
 (() => {
   // 从最不重要到最重要，依次收进「···」。都是「收起来仍能从菜单点到」，
   // 不是禁用功能；id 不存在的（例如未启用问 AI）会自动跳过。
+  /*
+    assistant-toggle 已从清单移除（2026-12-10）。
+
+    它的入口挪到了右侧标签条（显示为「AI」标签），工具栏里那个按钮
+    被 display:none 藏起来保命用（快捷键/选区气泡还会 click 它）。
+    但工具栏扫描到一个 display:none 的可折叠项，会判定"需要折叠"
+    并给它生成代理按钮塞进「···」菜单——菜单里就多出一个没人要的「问 AI」，
+    还挤掉了原本平铺的「卡片导图」。
+  */
   const COLLAPSIBLE_IDS = [
-    'annotation-textbox', 'annotation-region', 'annotation-sticky',
-    'visual-select-toggle', 'preparation-status', 'notes-toggle',
-    'marks-toggle', 'annotations-toggle', 'search-toggle',
-    'outline-toggle', 'assistant-toggle',
+    'annotation-textbox', 'annotation-region',
+    'visual-select-toggle', 'preparation-status',
+    'search-toggle', 'outline-toggle',
   ];
+  // 「笔记与标记」「批注管理」「笔记」已移到缩放组左侧常驻（用户 2026-12-10 要求），
+  // 与缩放/设置同级，不参与折叠——否则会在最窄的窗口里连入口都找不到。
   const FIT_CLASS = 'is-fit';
   const COLLAPSED_ATTR = 'data-toolbar-collapsed';
   const PROXY_CLASS = 'toolbar-overflow-proxy';
@@ -39,6 +49,9 @@
       page: $('.reader-page-controls', bar),
       zoom: $('.reader-zoom-settings', bar),
       more: $('.reader-more', bar),
+      leading: $('.toolbar-leading', bar),
+      marks: $('.reader-marks-actions', bar),
+      trailing: $('.toolbar-trailing', bar),
     };
   }
 
@@ -53,17 +66,42 @@
 
   function overflowing(ctx) {
     const { bar, heading, page, controls, zoom } = ctx;
-    if (!heading || !page || !zoom || !bar.getClientRects().length) return false;
+    if (!page || !zoom || !bar.getClientRects().length) return false;
     const rect = (el) => el.getBoundingClientRect();
-    const b = rect(bar), h = rect(heading), p = rect(page);
+    const b = rect(bar), p = rect(page);
     const c = rect(controls), z = rect(zoom);
     const style = getComputedStyle(bar);
     const padLeft = parseFloat(style.paddingLeft) || 0;
+    // padRight 之前漏了定义：undefined 参与算术得到 NaN，
+    // 比较结果恒为 false，表现为"右侧越界永远检测不到"，
+    // 在严格模式下还会直接抛 ReferenceError。
     const padRight = parseFloat(style.paddingRight) || 0;
-    if (h.left < b.left + padLeft - 1) return true;
-    if (h.right > p.left + 1) return true;       // 书名压到页码组
+
+    // 书名区可能不存在（顶栏拆两层后书名移到了菜单栏）。
+    // 此时 book-heading 被隐藏，getBoundingClientRect 全是 0，
+    // 如果还按"书名左边越界"来判，会恒判为溢出，把工具栏按钮全折进「···」。
+    const headingShown = heading && heading.getClientRects().length > 0;
+    if (headingShown) {
+      const h = rect(heading);
+      if (h.left < b.left + padLeft - 1) return true;
+      if (p && h.right > p.left + 1) return true;  // 书名压到页码组
+    }
+
     if (p.right > c.left + 1) return true;       // 页码组压到右侧按钮（老问题的核心）
-    if (c.right > z.left - 1) return true;       // 右侧按钮压到缩放组
+
+    // 工具栏是 grid（左 / 中 / 右三列）。空间不够时中间那列不会撑开，
+    // 而是直接压到左右邻居身上、取不到 scrollWidth 溢出，
+    // 所以必须逐对比较边界，才能发现"看起来没溢出、其实重叠了"。
+    const { leading: lead, marks } = ctx;
+    if (lead && lead.getClientRects().length) {
+      const lr = rect(lead);
+      if (c.left < lr.right - 1) return true;    // 中间组压到左侧组
+    }
+    if (marks && marks.getClientRects().length) {
+      const mr = rect(marks);
+      if (c.right > mr.left + 1) return true;    // 中间组压到「批注/笔记」
+    }
+    if (c.right > z.left + 1) return true;       // 中间组压到缩放组
     if (z.right > b.right - padRight + 1) return true;
     if (controls.scrollWidth > controls.clientWidth + 1) return true;
     for (const el of controls.querySelectorAll('button, input')) {

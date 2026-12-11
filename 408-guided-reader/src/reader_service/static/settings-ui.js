@@ -1,8 +1,11 @@
 // Reader 设置：六个标签（通用 / 插件 / SKILL / AI / 快捷键 / 关于）。
 // 全部是本机设置，不上传任何东西。各段内容由其它模块提供（插件管理、技能管理、
 // AI 密钥、快捷键），这里只负责装标签、切面板、把打开时才需要的数据拉一遍。
-import { createAssistantLayoutSettings } from "/assistant-layout.js";
-import { createCardMapSettings } from "/cardmap-layout.js";
+// 2026-12-11 用户要求：设置里不再提供「问 AI 面板位置」「卡片导图位置」两栏。
+// 面板位置与宽度改由各面板自己的 UI 控制（分屏按钮 / 拖动分割线 / 📌 置顶），
+// 偏好仍然记在本机（assistant-layout.js / cardmap-layout.js 的读写函数保留），
+// 只是不再在设置里暴露成开关。
+
 
 const OCR_DISMISSED_KEY = "reader.ocr-banner.dismissed";
 
@@ -97,8 +100,6 @@ export function createSettingsUI({
   const body = dialog.querySelector(".settings-body");
   const tabStrip = dialog.querySelector(".settings-tabs");
   dialog.querySelector("#settings-close").addEventListener("click", () => dialog.close());
-  const assistantLayoutSection = createAssistantLayoutSettings();
-  const cardMapSection = createCardMapSettings();
 
   const panels = new Map();
   const tabs = [];
@@ -138,8 +139,6 @@ export function createSettingsUI({
     }
     if (id === "shortcuts") shortcutsSection?.refresh?.();
     if (id === "general") {
-      assistantLayoutSection.refresh();
-      cardMapSection.refresh();
       load();
     }
     if (id === "about") loadAbout();
@@ -341,8 +340,7 @@ export function createSettingsUI({
   }
 
   addTab("general", "通用", (panel) => {
-    panel.append(appearanceSection, assistantLayoutSection.element,
-      cardMapSection.element, syncSection, storageSection);
+    panel.append(appearanceSection, syncSection, storageSection);
   });
   addTab("plugins", "插件", (panel) => {
     if (pluginsSection) panel.append(pluginsSection.element);

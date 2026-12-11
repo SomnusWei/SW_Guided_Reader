@@ -70,7 +70,23 @@ export function excerptPreviewText(markdown) {
 export function annotationBodyText(annotation) {
   if (isExcerptNote(annotation)) return excerptPreviewText(annotation.payload.excerpt);
   if (annotationKind(annotation) === "AI_NOTE") {
-    return annotation?.payload?.question || annotation?.quote || annotation?.body || "";
+    /*
+      保存的 AI 解答（2026-12-11 用户要求）。
+
+      原来这里优先返回 payload.question —— 列表里只看到「虚邪贼风?」这样一句提问，
+      AI 写了什么完全看不到，等于存了个空壳。
+
+      改成优先显示**回答正文**，并剥掉 markdown 标记：
+        · payload.answer 是当时那轮的完整回答（首选）
+        · 老数据没有 payload.answer 时退回 body（也是 markdown 全文）
+        · 两者都没有才显示提问
+      面板列表里自会截断，这里只负责给出可读的纯文本。
+    */
+    return excerptPreviewText(annotation?.payload?.answer)
+      || excerptPreviewText(annotation?.body)
+      || annotation?.payload?.question
+      || annotation?.quote
+      || "";
   }
   return annotation?.body || annotation?.quote || "";
 }

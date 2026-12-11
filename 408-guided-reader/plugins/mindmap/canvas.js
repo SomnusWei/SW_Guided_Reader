@@ -8,6 +8,7 @@ import { METRICS, estimateNodeSize, layoutTree } from "./layout.js";
 import {
   activeMention,
   insertRef,
+  parseRefs,
   parseWikiLinks,
   plainPreview,
   renderInline,
@@ -26,6 +27,10 @@ const SWEEP_TITLE = "批注全景";
 const el = {
   bar: document.querySelector(".mm-bar"),
   graphSelect: document.getElementById("graph-select"),
+  picker: document.getElementById("graph-picker"),
+  pickerToggle: document.getElementById("graph-picker-toggle"),
+  pickerLabel: document.getElementById("graph-picker-label"),
+  pickerMenu: document.getElementById("graph-picker-menu"),
   graphNew: document.getElementById("graph-new"),
   graphSweep: document.getElementById("graph-sweep"),
   graphManage: document.getElementById("graph-manage"),
@@ -50,6 +55,7 @@ const el = {
   boardSnapToggle: document.getElementById("board-snap-toggle"),
   boardLayoutBtn: document.getElementById("board-layout-toggle"),
   boardGroupBtn: document.getElementById("board-add-group"),
+  boardDeleteBtn: document.getElementById("board-delete"),
   boardHint: document.getElementById("board-hint"),
   mention: document.getElementById("mention"),
   emptyHint: document.getElementById("empty-hint"),
@@ -308,6 +314,18 @@ window.addEventListener("message", (event) => {
     }
     return;
   }
+  /*
+    宿主说"批注集合变了"（2026-12-11）。
+
+    原来插件只在收到 lt-plugin-context 时读一次批注，
+    用户在 PDF 里增删批注后，左侧列表一直不变。
+    现在宿主在 upsert / 删除 / 撤销 时都会发这条，
+    这里只重载批注列表（不动导图本身，避免打断正在编辑的画布）。
+  */
+  if (data.type === "lt-annotations-changed") {
+    void loadAnnotations();
+    return;
+  }
   if (data.type !== "lt-plugin-response") return;
   const task = state.pending.get(data.id);
   if (!task) return;
@@ -339,6 +357,13 @@ async function onContext(context) {
     updateHistoryButtons();
     say("");
     await Promise.all([loadGraphs(), loadAnnotations()]);
+  } else if (revisionId) {
+    /*
+      同一本书重新收到上下文（关掉面板再打开、切回本窗口等）：也要重读批注。
+      原来只在 revisionId 变化时才加载，导致"关掉再打开还停在旧列表"。
+      导图本身不重载，避免把用户当前看的图重置掉。
+    */
+    await loadAnnotations();
   }
   if (!state.revisionId || !state.pendingCards.length) return;
   const queued = state.pendingCards.splice(0);
@@ -472,7 +497,39 @@ function currentGraph() {
   return state.graphs.find((item) => item.id === state.graphId) || null;
 }
 
+/*
+  导图切换下拉（2026-12-11 改成自定义）。
+
+  原生 <select> 的 option 里塞不了按钮，没法在每张导图右侧放删除。
+  现在改成"按钮 + 列表"：列表每行左侧切图、右侧垃圾桶。
+
+  原来的 <select> 保留但 hidden —— 少量代码可能在读它的 value，
+  这里同步维护，避免连带改动。
+*/
+function graphLabel(graph) {
+  return `${graph.title}（${graph.scope === "CHAPTER" ? "章节" : "全书"}）`;
+}
+
+function closePicker() {
+  el.pickerMenu.hidden = true;
+  el.pickerToggle.setAttribute("aria-expanded", "false");
+}
+
+function openPicker() {
+  if (!state.graphs.length) return;
+  el.pickerMenu.hidden = false;
+  el.pickerToggle.setAttribute("aria-expanded", "true");
+}
+
 function renderGraphSelect() {
+  const current = state.graphs.find((item) => item.id === state.graphId);
+
+  // 按钮上显示当前导图名
+  el.pickerLabel.textContent = current ? graphLabel(current) : "（还没有导图）";
+  el.pickerToggle.disabled = !state.graphs.length;
+  el.pickerToggle.title = current ? `当前：${graphLabel(current)}` : "还没有导图";
+
+  // 同步隐藏的原生 select，兼容可能读取它的旧代码
   el.graphSelect.replaceChildren();
   if (!state.graphs.length) {
     const option = document.createElement("option");
@@ -480,15 +537,58 @@ function renderGraphSelect() {
     option.value = "";
     el.graphSelect.append(option);
     el.graphSelect.disabled = true;
-    return;
+  } else {
+    el.graphSelect.disabled = false;
+    for (const graph of state.graphs) {
+      const option = document.createElement("option");
+      option.value = graph.id;
+      option.textContent = graphLabel(graph);
+      option.selected = graph.id === state.graphId;
+      el.graphSelect.append(option);
+    }
   }
-  el.graphSelect.disabled = false;
+
+  // 列表
+  el.pickerMenu.replaceChildren();
   for (const graph of state.graphs) {
-    const option = document.createElement("option");
-    option.value = graph.id;
-    option.textContent = `${graph.title}（${graph.scope === "CHAPTER" ? "章节" : "全书"}）`;
-    option.selected = graph.id === state.graphId;
-    el.graphSelect.append(option);
+    const row = document.createElement("div");
+    row.className = "mm-graph-row"
+      + (graph.id === state.graphId ? " is-current" : "");
+    row.dataset.graphId = graph.id;
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", String(graph.id === state.graphId));
+
+    const pick = document.createElement("button");
+    pick.type = "button";
+    pick.className = "mm-graph-pick";
+    pick.textContent = graphLabel(graph);
+    pick.title = `切换到「${graph.title}」`;
+    pick.addEventListener("click", () => {
+      closePicker();
+      if (graph.id !== state.graphId) void openGraph(graph.id);
+    });
+
+    /*
+      删除：放在每行右端，平时透明、悬停该行才显出来。
+      点删除不切图，所以要做 stopPropagation —— 否则会先触发行的选中逻辑。
+      确认框复用的是 deleteGraphById 里那句，和「管理」弹窗删除口径一致。
+    */
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "mm-graph-del";
+    del.dataset.graphDelete = graph.id;
+    del.textContent = "🗑";
+    del.title = `删除「${graph.title}」`;
+    del.setAttribute("aria-label", `删除「${graph.title}」`);
+    del.addEventListener("click", (event) => {
+      event.stopPropagation();
+      void deleteGraphById(graph.id).then((removed) => {
+        if (removed) closePicker();
+      });
+    });
+
+    row.append(pick, del);
+    el.pickerMenu.append(row);
   }
 }
 
@@ -778,13 +878,35 @@ function renderAnnotations() {
   for (const annotation of list) {
     const item = document.createElement("div");
     item.className = "mm-anno";
-    item.title = "点一下：插进当前节点（没有选中就新建一个）";
+    /*
+      AI 解答单独标记（2026-12-11 用户反馈"列表里看不到这条 AI 批注"）。
+
+      数据其实一直在列表里，但和普通高亮长得一模一样 ——
+      只有右下角一行小字写「AI 解释」，混在十几条划线里根本认不出来。
+      所以给 AI 条目加一条左侧绿色竖条 + 「AI」徽章，
+      颜色与 PDF 上那段 #00f91a 高亮呼应，扫一眼就能定位。
+    */
+    const isAi = annotation.kind === "AI_NOTE";
+    if (isAi) {
+      item.classList.add("is-ai");
+      item.title = "这条是保存的 AI 解答。点一下：插进当前节点";
+    } else {
+      item.title = "点一下：插进当前节点（没有选中就新建一个）";
+    }
     const quote = document.createElement("span");
     quote.className = "mm-anno-quote";
     quote.textContent = annotationText(annotation);
     const meta = document.createElement("span");
     meta.className = "mm-anno-meta";
-    meta.textContent = `第 ${Number(annotation.pdf_page_index) + 1} 页 · ${kindLabel(annotation.kind)}`;
+    if (isAi) {
+      const badge = document.createElement("span");
+      badge.className = "mm-anno-badge";
+      badge.textContent = "AI";
+      meta.append(badge);
+    }
+    meta.append(document.createTextNode(
+      `第 ${Number(annotation.pdf_page_index) + 1} 页 · ${kindLabel(annotation.kind)}`,
+    ));
     item.append(quote, meta);
     item.addEventListener("click", () => insertAnnotation(annotation));
     el.annoList.append(item);
@@ -792,6 +914,23 @@ function renderAnnotations() {
 }
 
 function annotationText(annotation) {
+  /*
+    保存的 AI 解答（2026-12-11 用户要求）。
+
+    原来这里一律优先取 quote —— 对普通批注 quote 就是被划的原文，没问题；
+    但 AI_NOTE 的 quote 只是那句提问（「虚邪贼风?」），
+    AI 到底写了什么在列表里完全看不到。
+
+    所以 AI_NOTE 单独走一条：优先显示回答正文的纯文本预览
+    （payload.answer → body → 最后才退回提问），和全书批注面板口径一致。
+  */
+  if (annotation.kind === "AI_NOTE") {
+    const answer = plainPreview(annotation.payload?.answer || annotation.body, 60);
+    if (answer) return answer;
+    const question = String(annotation.payload?.question || annotation.quote || "").trim();
+    if (question) return question.length > 60 ? `${question.slice(0, 60)}…` : question;
+    return "（AI 解答）";
+  }
   const quote = String(annotation.quote || "").trim();
   if (quote) return quote.length > 60 ? `${quote.slice(0, 60)}…` : quote;
   const body = plainPreview(annotation.body, 60);
@@ -822,32 +961,50 @@ async function renderDetail() {
   await fillBlock(body, node.kind === "CARD" ? cardFaceText(node) : node.text);
   el.detail.append(body);
 
+  /*
+    详情栏按钮（2026-12-11 用户要求精简）。
+
+    原来一行四个：编辑 / 加子节点 / 加兄弟 / 删除，
+    「移出分组」被挤到下一行、和颜色块混在一起。
+    用户明确要去掉「加子节点」「加兄弟」（白板上直接拉线/双击就能加，重复了），
+    现在第一行只留 编辑 / 删除 / 移出分组，颜色块独立一行。
+  */
   const actions = document.createElement("div");
   actions.className = "mm-detail-actions";
   actions.append(
     actionButton("编辑", () => startEdit(node.id)),
-    actionButton("加子节点", () => createNode({ parentId: node.id })),
-    actionButton("加兄弟", () => createNode({ siblingOf: node.id })),
     actionButton("删除", () => deleteNode(node)),
   );
-  for (const color of ["#c0392b", "#1d9e75", "#378add", "#ba7517", "#888780"]) {
-    const swatch = document.createElement("button");
-    swatch.type = "button";
-    swatch.title = "标记颜色";
-    swatch.style.width = "20px";
-    swatch.style.height = "20px";
-    swatch.style.padding = "0";
-    swatch.style.background = color;
-    swatch.style.borderColor = color;
-    swatch.addEventListener("click", () => setColor(node, color));
-    actions.append(swatch);
-  }
   if (node.group_id) {
     actions.append(actionButton("移出分组", () => {
       void saveBoardChanges({ nodes: [{ id: node.id, group_id: null }] });
     }));
   }
   el.detail.append(actions);
+
+  /*
+    颜色色块单独占一行（2026-12-11 用户要求）。
+
+    原来五个色块和其它按钮挤在同一个 flex-wrap 容器里，
+    窄栏下第一个色块被挤到「删除」右边、剩下四个才换行，
+    看起来像是"红色跟删除绑在一起"。这里给色块自己的容器，
+    固定一整行放五个，不再参与外层换行。
+  */
+  const colors = document.createElement("div");
+  colors.className = "mm-detail-colors";
+  for (const color of ["#c0392b", "#1d9e75", "#378add", "#ba7517", "#888780"]) {
+    const swatch = document.createElement("button");
+    swatch.type = "button";
+    swatch.className = "mm-swatch";
+    swatch.title = "标记颜色";
+    swatch.setAttribute("aria-label", `标记为 ${color}`);
+    swatch.style.background = color;
+    swatch.style.borderColor = color;
+    if (node.color === color) swatch.classList.add("is-active");
+    swatch.addEventListener("click", () => setColor(node, color));
+    colors.append(swatch);
+  }
+  el.detail.append(colors);
 
   if (node.kind === "CARD") {
     const source = cardSource(node);
@@ -957,15 +1114,59 @@ async function renderDetail() {
     el.detail.append(empty);
     return;
   }
+  /*
+    关联批注：默认只显示「第 N 页 + 一句摘要」，原文折叠（2026-12-11 用户要求）。
+
+    原来每条把 quote_snapshot 整段铺出来，同一段原文在详情里会重复三四遍
+    （正文一次、每个引用徽章一次、这里再一次）。现在收成一行，
+    点一下展开原文；再点收起。带 ▸/▾ 提示可折。
+  */
   const list = document.createElement("div");
   list.className = "mm-ref-list";
   for (const ref of refs) {
+    const quote = String(ref.quote_snapshot || "").replace(/\s+/g, " ").trim();
+    const pageInfo = Number.isFinite(Number(ref.page_index))
+      ? `第 ${Number(ref.page_index) + 1} 页` : "";
+    const summary = quote
+      ? (quote.length > 24 ? `${quote.slice(0, 24)}…` : quote)
+      : ref.annotation_id.slice(0, 8);
+
     const item = document.createElement("div");
     item.className = "mm-ref-item" + (ref.anchor_state === "MISSING" ? " is-missing" : "");
-    item.textContent = `${ref.quote_snapshot || ref.annotation_id.slice(0, 8)}`
-      + (Number.isFinite(Number(ref.page_index)) ? ` · 第 ${Number(ref.page_index) + 1} 页` : "");
+
+    const head = document.createElement("button");
+    head.type = "button";
+    head.className = "mm-ref-head";
+    head.setAttribute("aria-expanded", "false");
+    head.title = quote ? "展开/收起原文" : "跳到这条批注";
+    const caret = document.createElement("span");
+    caret.className = "mm-ref-caret";
+    caret.textContent = "▸";
+    const text = document.createElement("span");
+    text.className = "mm-ref-summary";
+    text.textContent = pageInfo ? `${summary} · ${pageInfo}` : summary;
+    head.append(caret, text);
+
+    const body = document.createElement("div");
+    body.className = "mm-ref-quote";
+    body.hidden = true;
+    body.textContent = quote || "（这条批注没有保存原文）";
+
+    head.addEventListener("click", (event) => {
+      event.stopPropagation();
+      // MISSING 的引用点开只展开原文（已经不能跳转了）
+      const willOpen = body.hidden;
+      body.hidden = !willOpen;
+      caret.textContent = willOpen ? "▾" : "▸";
+      head.setAttribute("aria-expanded", String(willOpen));
+      if (willOpen && ref.anchor_state !== "MISSING") {
+        // 展开时顺手跳到原文位置，省一次点击
+        revealAnnotation(ref.annotation_id, new Set());
+      }
+    });
+
+    item.append(head, body);
     if (ref.anchor_state === "MISSING") item.title = "原批注已删除，引用内容仍保留";
-    else item.addEventListener("click", () => revealAnnotation(ref.annotation_id, new Set()));
     list.append(item);
   }
   el.detail.append(list);
@@ -1011,6 +1212,72 @@ async function blockRenderer() {
   return state.blockRenderer;
 }
 
+/*
+  @{uuid|label} 引用在详情栏里也要收成小徽章（2026-12-11 用户要求）。
+
+  详情栏走的是 marked 渲染，它不认识这个标记，会当普通文本整段铺出来 ——
+  这就是详情里同一段原文出现三四遍的直接原因（正文一遍、引用各一遍）。
+
+  做法：渲染前先把标记换成不冲突的占位符，marked 完成后按占位符
+  就地替换成 chip 节点。用占位符而不是直接塞 HTML，是为了不绕开
+  DOMPurify 的净化（引用原文来自批注，属于外部内容）。
+*/
+/*
+  占位符（2026-12-11）。
+
+  最早想用 \u0000 包裹，结果被 marked / DOMPurify 直接剥掉，
+  页面上只剩 "REF0" 几个字（实测）。改成一段普通但绝不冲突的可见文本：
+  用 ❪❫ 这对不常见的括号 + ltref 前缀，用户原文里几乎不可能出现。
+*/
+const REF_PLACEHOLDER = (index) => `❪ltref${index}❫`;
+const REF_PLACEHOLDER_RE = /❪ltref(\d+)❫/;
+
+function refChipText(label) {
+  const clean = String(label || "").replace(/\s+/g, " ").trim();
+  if (!clean || !/[\p{L}\p{N}]/u.test(clean)) return "引用";
+  const head = clean.slice(0, 12);
+  return clean.length > 12 ? `引用 · ${head}…` : `引用 · ${head}`;
+}
+
+function hydrateRefChips(container, refs) {
+  if (!refs.length) return;
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  const targets = [];
+  while (walker.nextNode()) {
+    if (REF_PLACEHOLDER_RE.test(walker.currentNode.nodeValue)) targets.push(walker.currentNode);
+  }
+  for (const textNode of targets) {
+    const parts = textNode.nodeValue.split(REF_PLACEHOLDER_RE);
+    const fragment = document.createDocumentFragment();
+    parts.forEach((part, index) => {
+      if (index % 2 === 0) {
+        if (part) fragment.append(document.createTextNode(part));
+        return;
+      }
+      const ref = refs[Number(part)];
+      if (!ref) return;
+      const chip = document.createElement("span");
+      chip.className = "mm-ref";
+      chip.dataset.ann = ref.id;
+      chip.setAttribute("role", "button");
+      chip.setAttribute("tabindex", "0");
+      chip.title = ref.label ? `跳到这条批注：${ref.label.slice(0, 120)}` : "跳到这条批注";
+      chip.textContent = refChipText(ref.label);
+      const fire = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        revealAnnotation(ref.id, new Set());
+      };
+      chip.addEventListener("click", fire);
+      chip.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") fire(event);
+      });
+      fragment.append(chip);
+    });
+    textNode.replaceWith(fragment);
+  }
+}
+
 async function fillBlock(container, text) {
   const source = String(text || "").trim();
   if (!source) {
@@ -1020,14 +1287,30 @@ async function fillBlock(container, text) {
     container.append(empty);
     return;
   }
+  /*
+    先把 @ 引用抽出来换成占位符，渲染完再补成徽章。
+
+    注意必须**从后往前**替换：每个 ref 的 start/end 是相对原始字符串算的，
+    从前向后替换会让前面变短的字符串把后面的索引整体带偏，
+    结果后面的占位符插到错误位置、徽章也就生成不出来（踩过）。
+  */
+  const refs = parseRefs(source);
+  let prepared = source;
+  for (let index = refs.length - 1; index >= 0; index -= 1) {
+    const ref = refs[index];
+    prepared = prepared.slice(0, ref.start) + REF_PLACEHOLDER(index) + prepared.slice(ref.end);
+  }
+
   const render = await blockRenderer();
   if (typeof render === "function") {
-    container.innerHTML = render(source);
+    container.innerHTML = render(prepared);
+    hydrateRefChips(container, refs);
     return;
   }
-  container.append(renderInline(source, {
+  container.append(renderInline(prepared, {
     onWiki: (title) => focusNodeByTitle(title), empty: "（空节点）",
   }));
+  hydrateRefChips(container, refs);
 }
 
 /* ---------------------------------------------------------------- 图操作 */
@@ -1102,24 +1385,48 @@ async function updateGraph({ title, scope, chapter }) {
   }
 }
 
+/*
+  按 id 删导图（2026-12-11）。
+
+  原来只有一个 deleteCurrentGraph（删"当前这张"），但下拉列表里要能删任意一张，
+  所以抽成按 id 的通用版本；deleteCurrentGraph 变成它的薄封装。
+*/
+async function deleteGraphById(graphId, { fromDialog = false } = {}) {
+  const graph = state.graphs.find((item) => item.id === graphId) || (fromDialog ? currentGraph() : null);
+  if (!graph) return false;
+  if (!window.confirm(`删除「${graph.title}」？节点和引用会一起删掉。`)) return false;
+  try {
+    await request(`/api/mindmaps/${graph.id}`, { method: "DELETE" });
+    const wasCurrent = state.graphId === graph.id;
+    if (wasCurrent) {
+      history.reset();
+      state.graphId = null;
+      state.nodes = new Map();
+      state.refs = [];
+      resetSearch();
+    }
+    if (fromDialog) el.dialog.close();
+    await loadGraphs();
+    /*
+      删掉当前图后，自动落到剩下的第一张上 —— 否则界面会停在"空"状态，
+      用户得再手动选一次。没有任何图时保持空白即可。
+    */
+    if (wasCurrent && state.graphs.length) {
+      await openGraph(state.graphs[0].id);
+    }
+    renderAll();
+    say("已删除导图");
+    return true;
+  } catch (error) {
+    say(error.message, true);
+    return false;
+  }
+}
+
 async function deleteCurrentGraph() {
   const graph = currentGraph();
   if (!graph) return;
-  if (!window.confirm(`删除「${graph.title}」？节点和引用会一起删掉。`)) return;
-  try {
-    await request(`/api/mindmaps/${graph.id}`, { method: "DELETE" });
-    history.reset();
-    state.graphId = null;
-    state.nodes = new Map();
-    state.refs = [];
-    resetSearch();
-    el.dialog.close();
-    await loadGraphs();
-    renderAll();
-    say("已删除导图");
-  } catch (error) {
-    say(error.message, true);
-  }
+  await deleteGraphById(graph.id, { fromDialog: true });
 }
 
 async function sweepAnnotations() {
@@ -1864,6 +2171,23 @@ el.graphSelect.addEventListener("change", () => {
   if (graphId && graphId !== state.graphId) openGraph(graphId);
 });
 
+// 自定义下拉的开关
+el.pickerToggle.addEventListener("click", () => {
+  if (el.pickerMenu.hidden) openPicker();
+  else closePicker();
+});
+// 点别处 / Esc 收起
+document.addEventListener("pointerdown", (event) => {
+  if (el.pickerMenu.hidden) return;
+  if (!el.picker.contains(event.target)) closePicker();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !el.pickerMenu.hidden) {
+    closePicker();
+    el.pickerToggle.focus();
+  }
+});
+
 el.graphNew.addEventListener("click", () => openGraphDialog("create"));
 
 el.graphManage.addEventListener("click", () => openGraphDialog("edit"));
@@ -1878,6 +2202,7 @@ el.boardLayoutBtn.addEventListener("click", () => {
 });
 
 el.boardGroupBtn.addEventListener("click", () => { void createBoardGroup(); });
+el.boardDeleteBtn.addEventListener("click", () => { void deleteBoardSelectionFromButton(); });
 
 el.cardAnkiExport.addEventListener("click", () => {
   const cards = cardNodes();
@@ -2132,12 +2457,24 @@ function syncDots() {
   el.stage.style.backgroundPosition = `${state.view.x}px ${state.view.y}px`;
 }
 
+/*
+  删除按钮只有在"白板模式 + 选中了东西"时才出现。
+  一直挂着会让工具条显得拥挤，也容易误以为能点。
+*/
+function syncBoardDeleteButton() {
+  const btn = el.boardDeleteBtn;
+  if (!btn) return;
+  const hasSelection = Boolean(state.selectedEdgeId || state.selectedGroupId || state.boardSelection.size);
+  btn.hidden = !isBoard() || !hasSelection;
+}
+
 function syncBoardUI() {
   const board = isBoard();
   el.stage.classList.toggle("has-dots", board);
   el.boardLayoutBtn.textContent = board ? "切到树状" : "切到白板";
   el.boardGroupBtn.hidden = !board;
   el.boardHint.hidden = !board;
+  syncBoardDeleteButton();
   if (board) syncDots();
   else {
     el.stage.style.backgroundSize = "";
@@ -2445,6 +2782,9 @@ function syncBoardSelection() {
   el.boardGroups.querySelectorAll("g.mm-board-group").forEach((group) => {
     group.classList.toggle("is-selected", group.dataset.groupId === state.selectedGroupId);
   });
+  // 这里是所有"选中/取消选中"的收口点（点选、框选、清空都过这里），
+  // 删除按钮的显隐挂在这儿才不会漏。
+  syncBoardDeleteButton();
 }
 
 function boardPointerDown(event) {
@@ -2946,6 +3286,74 @@ function boardDeleteSelection() {
   return false;
 }
 
+/*
+  白板删除：按钮入口（2026-12-11 用户要求）。
+
+  背景：白板原来只能用键盘 Delete/Backspace 删除，
+  界面上没有任何入口 —— 用户不知道能删，也不知道怎么删。
+
+  这里把三种删除目标（连线 / 分组 / 卡片）统一到一个入口，
+  每一条都先确认再删（用户要求配二次确认）：
+    · 连线：一句话确认
+    · 分组：说明"只删框，卡片保留"
+    · 单卡：带子分支时提示会连带删除
+    · 多卡：显示张数，并提示子分支一起删
+
+  confirm() 用系统框而不是气泡：白板是满屏画布，
+  卡片位置可能贴着边缘，气泡容易出屏；这里也不需要跟随鼠标。
+*/
+async function deleteBoardSelectionFromButton() {
+  if (!state.graphId) return;
+
+  if (state.selectedEdgeId) {
+    if (!window.confirm("删除这条连线？")) return;
+    const id = state.selectedEdgeId;
+    state.selectedEdgeId = null;
+    await write(`/api/mindmaps/${state.graphId}/edges/${id}?expected_rev=${state.rev}`,
+      { method: "DELETE" });
+    renderAll();
+    say("已删除连线");
+    return;
+  }
+
+  if (state.selectedGroupId) {
+    if (!window.confirm("删除这个分组框？框内的卡片会保留，只是不再成组。")) return;
+    const id = state.selectedGroupId;
+    state.selectedGroupId = null;
+    await write(`/api/mindmaps/${state.graphId}/groups/${id}?expected_rev=${state.rev}`,
+      { method: "DELETE" });
+    renderAll();
+    say("已删除分组");
+    return;
+  }
+
+  const ids = [...state.boardSelection];
+  if (!ids.length) return;
+
+  // 统计会连带删掉的子分支，让确认信息说清楚后果
+  const all = [...state.nodes.values()];
+  const countDescendants = (id) => {
+    let total = 0;
+    const walk = (parentId) => {
+      for (const item of all) {
+        if (item.parent_id === parentId) { total += 1; walk(item.id); }
+      }
+    };
+    walk(id);
+    return total;
+  };
+  const extra = ids.reduce((sum, id) => sum + countDescendants(id), 0);
+
+  const question = ids.length === 1
+    ? (extra > 0
+        ? `删除这张卡片？连同 ${extra} 个子分支一起删掉。`
+        : "删除这张卡片？")
+    : `删除选中的 ${ids.length} 张卡片${extra > 0 ? `，连同 ${extra} 个子分支` : ""}？`;
+  if (!window.confirm(question)) return;
+
+  await deleteBoardNodes(ids);
+}
+
 async function deleteBoardNodes(ids) {
   for (const id of ids) {
     await write(`/api/mindmaps/${state.graphId}/nodes/${id}?expected_rev=${state.rev}`,
@@ -2956,6 +3364,28 @@ async function deleteBoardNodes(ids) {
   renderAll();
   say(`已删除 ${ids.length} 张卡片`);
 }
+
+/*
+  窄面板自适应（2026-12-11 修）。
+
+  CSS 里早写好了 body.compact 的整套规则（隐藏左栏、详情改覆盖抽屉、工具条折行），
+  但 JS 从来没给 body 加过这个类 —— 于是这些规则一直是死代码。
+
+  后果在浮动弹窗里特别明显：面板 620px，
+    左栏 256 + 详情 300 = 556，画布只剩 62px（实测），
+  白板几乎看不见，底部提示也被挤成一列一个字。
+
+  面板宽度低于 720px 就切 compact：让画布拿回整个宽度。
+*/
+const COMPACT_BREAKPOINT = 720;
+function syncCompactMode() {
+  const width = document.documentElement.clientWidth;
+  document.body.classList.toggle("compact", width < COMPACT_BREAKPOINT);
+}
+if (typeof ResizeObserver !== "undefined") {
+  new ResizeObserver(() => syncCompactMode()).observe(document.documentElement);
+}
+syncCompactMode();
 
 /* ---------------------------------------------------------------- 启动 */
 

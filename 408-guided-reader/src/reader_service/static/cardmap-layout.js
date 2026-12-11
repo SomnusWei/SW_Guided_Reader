@@ -29,8 +29,16 @@ export const CARD_LAYOUT_MODES = Object.freeze([
   },
 ]);
 
+/*
+  默认改成悬浮弹窗（2026-12-11 用户要求：和笔记一样）。
+
+  原来默认 dock-right，会把 #reader 整体收窄一列给面板让位 ——
+  PDF 被挤压重排，和之前问 AI / 目录的问题同源。
+  悬浮窗完全不碰阅读区宽度，只是浮在上面，和笔记面板一致。
+  想停靠的用户仍可在设置里切换，dock-* 分支都保留。
+*/
 const DEFAULT_LAYOUT = Object.freeze({
-  mode: "dock-right",
+  mode: "float",
   pinned: false,
   geometry: null,
   dockRatio: CARD_DOCK_DEFAULT_RATIO,

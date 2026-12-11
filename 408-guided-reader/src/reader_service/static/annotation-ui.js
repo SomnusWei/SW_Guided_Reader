@@ -168,29 +168,44 @@ export function createAnnotationUI({pages, viewer, api, revisionId, announce, on
     const hex = isHexColor(rawColor) ? rawColor : null;
     const tone = hex ? "" : rawColor.toLowerCase();
     if (kind === "AI_NOTE") {
+      /*
+        保存的 AI 回答（2026-12-11 用户要求改版）。
+
+        原来看起来只是 PDF 边上一个小圆点写着 "AI"，选中文字本身没有标记，
+        用户不知道哪段话存过 AI 解答，也不知道存了什么。
+
+        现在改成和笔记一样：
+          · 所选文字铺 #00f91a 高亮，一眼看得见
+          · 点这段高亮直接弹出「保存的 AI 解答」卡片（标题 + 提问 + 回答 + 出处）
+          · 不再画那个 "AI" 圆点图标
+
+        颜色在这里写死，不读 annotation.color / highlight_style ——
+        后端把 AI_NOTE 的 highlight_style 存成 'NONE'，而 annotationColor()
+        对未知枚举会回退成 YELLOW，等于"AI 笔记和普通黄色高亮长得一样"。
+        写死成固定色号，语义才是明确的。
+      */
+      const aiColor = "#00f91a";
       for (const quad of expandQuadsToGlyphs(annotation.quads, page)) {
         const box = document.createElement("span");
-        box.className = `annotation-quad annotation-style-${tone} annotation-saved`;
+        box.className = "annotation-quad annotation-ai-note";
         box.dataset.annotationId = annotation.id;
-        box.style.cssText = boxStyle(quadBounds(quad));
+        box.style.cssText = boxStyle(quadBounds(quad))
+          + `;background:${hexToRgba(aiColor, 0.32)};border-bottom-color:${hexToRgba(aiColor, 0.55)}`;
+        box.setAttribute("role", "button");
+        box.setAttribute("tabindex", "0");
+        box.setAttribute("title", "查看保存的 AI 解答");
+        box.addEventListener("pointerdown", (event) => event.stopPropagation());
+        const open = (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          openNote(annotation, box);
+        };
+        box.addEventListener("click", open);
+        box.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") open(event);
+        });
         nodes.push(box);
       }
-      const [x0, y0] = annotationAnchorRect(annotation);
-      const marker = document.createElement("button");
-      marker.type = "button";
-      marker.className = "annotation-note-marker";
-      marker.dataset.annotationId = annotation.id;
-      marker.style.cssText = `left:${percent(x0)};top:${percent(y0)}`;
-      marker.textContent = "AI";
-      marker.title = "查看保存的 AI 解答";
-      marker.setAttribute("aria-label", "查看保存的 AI 解答");
-      marker.addEventListener("pointerdown", (event) => event.stopPropagation());
-      marker.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        openNote(annotation, marker);
-      });
-      nodes.push(marker);
       return nodes;
     }
     if (kind === "HIGHLIGHT") {
@@ -200,6 +215,7 @@ export function createAnnotationUI({pages, viewer, api, revisionId, announce, on
         box.dataset.annotationId = annotation.id;
         box.style.cssText = boxStyle(quadBounds(quad))
           + (hex ? `;background:${hexToRgba(hex, 0.3)};border-bottom-color:${hexToRgba(hex, 0.45)}` : "");
+        bindQuickActions(box, annotation);
         nodes.push(box);
       }
       return nodes;
@@ -212,6 +228,7 @@ export function createAnnotationUI({pages, viewer, api, revisionId, announce, on
         line.dataset.annotationId = annotation.id;
         line.style.cssText = `left:${percent(bounds[0])};top:${percent(bounds[3])};width:${percent(bounds[2] - bounds[0])}`
           + (hex ? `;background:${hex}` : "");
+        bindQuickActions(line, annotation);
         nodes.push(line);
       }
       return nodes;
@@ -223,7 +240,40 @@ export function createAnnotationUI({pages, viewer, api, revisionId, announce, on
       box.style.cssText = boxStyle(annotation.rect)
         + (hex ? `;background:${hexToRgba(hex, 0.2)};border-color:${hexToRgba(hex, 0.45)}` : "");
       if (annotation.body) box.title = annotation.body;
+      /*
+        区域高亮的快捷操作（2026-12-11 用户要求：点了要能像批注那样改色/删除）。
+
+        注意 .annotation-region 的样式是 pointer-events: none —— 它是故意透明的，
+        这样用户还能在区域内选字。直接把 bindQuickActions 绑在它身上没用，
+        点击事件根本到不了（实测 elementFromPoint 命中的是 .text-overlay）。
+
+        所以照 AI 笔记标记的做法，在区域右上角加一个小角标按钮：
+          · 区域本体继续穿透，选字不受影响
+          · 角标 pointer-events: auto，点它弹改色/删除面板
+      */
+      if (annotation.body) box.title = annotation.body;
       nodes.push(box);
+
+      /*
+        角标位置：区域右下角（2026-12-11 用户指定）。
+
+        定位用 left/top 钉在右下角那个点，再用 translate 把按钮自身
+        往左下挪，让它整个落在框内侧 —— 只往外挪一半会盖到相邻文字。
+        rect 是 [x0, y0, x1, y1] 的百分比坐标，从 boxStyle 的用法可确认。
+      */
+      const [, , x1, y1] = annotation.rect;
+      const handle = document.createElement("button");
+      handle.type = "button";
+      handle.className = "annotation-region-handle";
+      handle.dataset.annotationId = annotation.id;
+      handle.style.cssText = `left:${percent(x1)};top:${percent(y1)};transform:translate(-115%,-115%)`;
+      handle.textContent = "⋯";
+      handle.title = annotation.body
+        ? `${annotation.body}\n（点击改色或删除）`
+        : "点击可改色或删除";
+      handle.setAttribute("aria-label", "区域高亮操作：改色或删除");
+      bindQuickActions(handle, annotation);
+      nodes.push(handle);
       return nodes;
     }
     if ((kind === "TEXTBOX" || kind === "NOTE") && Array.isArray(annotation.rect)) {
@@ -575,6 +625,39 @@ export function createAnnotationUI({pages, viewer, api, revisionId, announce, on
     card = null;
   }
 
+  /**
+   * 给 PDF 上的高亮/下划线加上"点一下弹操作气泡"的能力。
+   *
+   * 这里只负责把点击转成一个自定义事件（lt-annotation-quick-actions），
+   * 不直接调用删除/改色接口——那些逻辑和鉴权都归 annotation-panel.js，
+   * 放在一处才不会两边状态走岔。
+   *
+   * 注意不能只挂 click：PDF 文字层本身有选区逻辑，
+   * 必须阻止冒泡，否则点批注会顺带触发选中/清空选区。
+   */
+  function bindQuickActions(element, annotation) {
+    element.dataset.quickActions = "true";
+    element.setAttribute("role", "button");
+    element.setAttribute("tabindex", "0");
+    element.setAttribute("title", "点击可改色或删除");
+    element.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      document.dispatchEvent(new CustomEvent("lt-annotation-quick-actions", {
+        detail: { annotation, anchor: element, x: event.clientX, y: event.clientY },
+      }));
+    });
+    element.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      event.stopPropagation();
+      const rect = element.getBoundingClientRect();
+      document.dispatchEvent(new CustomEvent("lt-annotation-quick-actions", {
+        detail: { annotation, anchor: element, x: rect.left + rect.width / 2, y: rect.bottom },
+      }));
+    });
+  }
+
   function openNote(annotation, anchor) {
     closeNote();
     const element = document.createElement("section");
@@ -606,9 +689,13 @@ export function createAnnotationUI({pages, viewer, api, revisionId, announce, on
     element.append(answer);
     const meta = document.createElement("p");
     meta.className = "annotation-note-meta";
-    const annotationTone = annotationColor(annotation);
-
-    meta.textContent = `PDF 第 ${annotationPageIndex(annotation) + 1} 页 · ${colorLabel(annotationTone)}`;
+    /*
+      AI 笔记不显示颜色（2026-12-11）。
+      后端把 AI_NOTE 的 highlight_style 存成 'NONE'，annotationColor() 认不出就回退
+      YELLOW，于是这里原本会印出「PDF 第 N 页 · 黄色」——但 AI 笔记现在是固定绿的
+      #00f91a，写「黄色」纯属误导。只报页码，颜色这档对 AI 解答本来也没意义。
+    */
+    meta.textContent = `PDF 第 ${annotationPageIndex(annotation) + 1} 页`;
     element.append(meta);
     document.body.append(element);
     const bounds = anchor.getBoundingClientRect();

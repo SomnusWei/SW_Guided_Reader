@@ -56,11 +56,37 @@ button, label { -webkit-tap-highlight-color: transparent; }
 .local-note::before { content: "●"; margin-right: 7px; color: var(--t-4c9a70); }
 
 .reader {
-  position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 68px minmax(0, 1fr);
+  /* 三行：菜单栏 32px + 工具栏 42px + 内容区。
+     原来是两行（68px 工具栏 + 内容），拆成两层顶栏后必须同步加一行，
+     否则新插入的 .menubar 会被 grid 自动分配到内容行，跑到窗口底部。 */
+  /*
+    三行：菜单栏 / 工具栏 / 内容区。
+    行高用 minmax(下限, auto) 而不是写死 px：
+    高 DPI（125%/150%）或用户调大系统字号时，固定行高会把文字压扁、裁掉下沿。
+    auto 允许行随内容长高，下限保证在 100% 下仍是设计高度。
+  */
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(32px, auto) minmax(42px, auto) minmax(0, 1fr);
   width: 100%; height: 100%;
 }
 .toolbar {
-  z-index: 3; grid-column: 1 / -1; grid-row: 1; display: flex; align-items: center; justify-content: space-between; gap: 24px;
+  /*
+    三列网格（用户 2026-12-10 指定）：
+      [ 左：返回书库 + 目录 + 翻页 ]  [ 中：阅读工具（居中） ]  [ 右：批注/笔记 + 缩放设置 ]
+    原来用 flex + space-between，四块被均分到整行，
+    中间的阅读工具不在视觉中心、右侧两组之间还留着一大段空隙。
+    网格的左右两列都是 auto，中间列 1fr 居中，
+    这样中间那组始终在窗口正中间，右侧两组自然贴在一起。
+  */
+  z-index: 3; grid-column: 1 / -1; grid-row: 2;
+  display: grid;
+  /* 中间列用 minmax(max-content, 1fr)：
+     内容放得下时按 1fr 居中；放不下时列宽至少等于内容宽，
+     于是会真实地压到左右两列上——toolbar-fit.js 才能检测到并开始折叠。
+     若用 minmax(0, 1fr)，超宽时只会把按钮挤扁而不会溢出，折叠永远不触发。 */
+  grid-template-columns: auto minmax(max-content, 1fr) auto;
+  align-items: center;
+  column-gap: 16px;
   overflow: visible; padding: 0 24px; background: color-mix(in srgb, var(--t-f8f6f0) 96%, transparent); border-bottom: 1px solid var(--t-d2cec4);
   box-shadow: 0 2px 12px rgb(42 39 31 / 5%); backdrop-filter: blur(12px);
 }
@@ -68,11 +94,42 @@ button, label { -webkit-tap-highlight-color: transparent; }
 .book-heading h1 { overflow: hidden; max-width: 42vw; margin: 2px 0 0; font: 600 17px var(--font-ui); text-overflow: ellipsis; white-space: nowrap; }
 .back-button { padding: 8px 10px; cursor: pointer; color: var(--t-5e5a51); background: transparent; border: 0; border-radius: 6px; font-size: 12px; font-weight: 700; }
 .back-button:hover { color: var(--t-252b28); background: var(--t-e8e4db); }
-.reader-controls { display: flex; min-width: 0; align-items: center; gap: 2px; overflow: visible; color: var(--t-5f5b53); }
+.reader-controls {
+  display: flex; min-width: 0; align-items: center; gap: 2px; overflow: visible; color: var(--t-5f5b53);
+  /* 第 2 列：始终居中 */
+  grid-column: 2;
+  justify-content: center;
+  justify-self: center;
+}
 /* 缩放百分比与设置不参与「更多」折叠：作为工具栏直接子项常驻最右，
    flex:0 0 auto 保证空间不足时优先保留，z-index 保证不被左侧溢出的按钮盖住。 */
 .reader-zoom-settings { position: relative; z-index: 1; display: flex; flex: 0 0 auto; align-items: center; gap: 2px; }
 .reader-zoom-settings > .control-divider { flex: none; }
+
+/*
+  「批注管理」「笔记与标记」常驻在缩放组左侧（用户 2026-12-10 要求）。
+  与 .reader-zoom-settings 同级：flex 不参与压缩，任何窗口宽度都留着。
+*/
+.reader-marks-actions {
+  position: relative; z-index: 1;
+  display: flex; flex: 0 0 auto; align-items: center; gap: 2px;
+  /* 紧贴缩放组：右边不留额外间距，由缩小组自己的 control-divider 分隔 */
+  margin: 0;
+}
+.reader-marks-actions > button { flex: none; }
+
+/*
+  工具栏右组：批注/笔记 + 缩放设置装在一起。
+  两者之间 gap 为 0，这样「批注管理」的右边就是缩小组分隔线的左边，
+  视觉上是紧贴的（用户 2026-12-10 要求）。
+*/
+.toolbar-trailing {
+  grid-column: 3;
+  display: flex; flex: 0 0 auto; align-items: center;
+  gap: 0;
+  min-width: 0;
+}
+.toolbar-trailing > * { flex: none; }
 .icon-button { display: grid; place-items: center; width: 34px; height: 34px; cursor: pointer; color: var(--t-5d5a53); background: transparent; border: 0; border-radius: 7px; font-size: 18px; }
 .icon-button:hover { background: var(--t-e6e2d9); color: var(--t-242a27); }
 .page-control { display: flex; align-items: center; gap: 4px; margin: 0 5px; font-size: 12px; }
@@ -94,12 +151,12 @@ button, label { -webkit-tap-highlight-color: transparent; }
 /* Optional portrait layout: the original page keeps the horizontal space. */
 #reader.portrait-mode { grid-template-columns: minmax(0, 1fr); grid-template-rows: 68px minmax(0, 1fr); }
 #reader.portrait-mode:is(.assistant-dock-open,.guide-open,.knowledge-dock-open) { grid-template-rows: 68px minmax(0, 1fr) clamp(300px, 32vh, 540px); }
-#reader.portrait-mode .viewer { grid-column: 1; grid-row: 2; visibility: visible; }
+#reader.portrait-mode .viewer { grid-column: 1; grid-row: 3; visibility: visible; }
 #reader.portrait-mode.portrait-directory-pinned:has(#outline-panel:not([hidden])) { grid-template-columns: 304px minmax(0, 1fr); }
 #reader.portrait-mode.portrait-directory-pinned:has(#outline-panel:not([hidden])) .viewer { grid-column: 2; }
 #reader.portrait-mode #outline-panel { position: absolute; z-index: 27; inset: 68px auto 0 0; width: 304px; border: 0; box-shadow: 4px 0 12px rgb(38 51 43 / 8%); }
-#reader.portrait-mode.portrait-directory-pinned #outline-panel { position: relative; z-index: auto; inset: auto; grid-column: 1; grid-row: 2 / 4; box-shadow: none; }
-#reader.portrait-mode :is(#assistant-panel,#guide-panel,.reader-kp-list) { position: relative; inset: auto; grid-column: 1 / -1; grid-row: 3; width: 100%; max-height: none; min-height: 0; box-shadow: none; border: 0; border-top: 1px solid var(--line); }
+#reader.portrait-mode.portrait-directory-pinned #outline-panel { position: relative; z-index: auto; inset: auto; grid-column: 1; grid-row: 3 / 5; box-shadow: none; }
+#reader.portrait-mode :is(#assistant-panel,#guide-panel,.reader-kp-list) { position: relative; inset: auto; grid-column: 1 / -1; grid-row: 4; width: 100%; max-height: none; min-height: 0; box-shadow: none; border: 0; border-top: 1px solid var(--line); }
 #reader.portrait-mode.portrait-directory-pinned:has(#outline-panel:not([hidden])) :is(#assistant-panel,#guide-panel,.reader-kp-list) { grid-column: 2; }
 #reader.portrait-mode :is(#assistant-resize-handle,#assistant-expand,#master-expand) { display: none; }
 #portrait-directory-edge { position: absolute; z-index: 26; top: 68px; left: 0; bottom: 0; width: 10px; padding: 0; border: 0; background: transparent; cursor: pointer; }
@@ -132,7 +189,7 @@ button, label { -webkit-tap-highlight-color: transparent; }
   font-size: 9px; font-weight: 800; line-height: 12px; text-align: center;
 }
 .viewer {
-  position: relative; grid-column: 1; grid-row: 2; min-width: 0; min-height: 0;
+  position: relative; grid-column: 1; grid-row: 3; min-width: 0; min-height: 0;
   overflow: auto; outline: none; background: var(--t-d7d4cd); scrollbar-color: var(--t-aaa69c) transparent;
 }
 .reader.assistant-dock-open:not(.assistant-expanded) {
@@ -216,12 +273,69 @@ button, label { -webkit-tap-highlight-color: transparent; }
 .annotation-quad.annotation-style-green { background: color-mix(in srgb, var(--t-5bbe77) 30%, transparent); border-bottom-color: color-mix(in srgb, var(--t-2e8248) 42%, transparent); }
 .annotation-quad.annotation-style-blue { background: color-mix(in srgb, var(--t-529ce6) 28%, transparent); border-bottom-color: color-mix(in srgb, var(--t-2b68a9) 42%, transparent); }
 .annotation-quad.annotation-style-none { background: transparent; border-bottom-color: transparent; }
+/*
+  保存的 AI 回答（2026-12-11）：所选文字铺 #00f91a 高亮，点它看 AI 解答。
+
+  底色和边框写在内联样式里（annotation-ui.js 用 hexToRgba 算的），
+  这里只负责"能点"和"悬停提示"。基础 .annotation-quad 是 pointer-events:none
+  （普通高亮不该拦选区），但 AI 笔记要能点开，所以单独放开。
+*/
+.annotation-quad.annotation-ai-note {
+  pointer-events: auto; cursor: pointer;
+  border-bottom-width: 2px;
+  transition: filter .12s ease;
+}
+.annotation-quad.annotation-ai-note:hover { filter: brightness(1.08) saturate(1.15); }
+.annotation-quad.annotation-ai-note:focus-visible {
+  outline: 2px solid var(--t-6c8c71); outline-offset: 1px;
+}
 .selection-actions {
   z-index: 60; position: fixed; width: max-content; max-width: calc(100% - 16px); padding: 7px;
   color: var(--t-eee9df); background: var(--t-28312d); border: 1px solid color-mix(in srgb, var(--t-ffffff) 10%, transparent);
   border-radius: 9px; box-shadow: 0 8px 28px rgb(0 0 0 / 28%);
 }
 .selection-action-row { display: flex; align-items: center; gap: 3px; }
+
+/* ---------------------------------------------------------------------------
+   拆分动作（高亮 / 下划线）
+   ---------------------------------------------------------------------------
+   文字按钮是主操作（直接落笔），后面的小箭头只负责展开色板。
+   视觉上两者拼成一个整体：共用圆角、中间一条极淡竖线，
+   鼠标悬停时才看得出是两个热区。
+   用 flex + flex:none 保证任意 DPI 下都不被压扁（见项目全局 UI 约定）。
+   --------------------------------------------------------------------------- */
+.selection-action-row .split-action {
+  display: inline-flex; align-items: center;
+  flex: none;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.selection-action-row .split-action > button { border-radius: 0; }
+
+/* 文字那一半：比箭头略宽，保持"高亮"两个字不被挤 */
+.selection-action-row .split-action > button:first-child {
+  padding-inline: 9px 7px;
+  white-space: nowrap;
+}
+
+/* 箭头那一半：只放一个 ▾，窄一点，不要喧宾夺主 */
+.selection-action-row .split-action > .split-caret {
+  padding: 0 4px 0 2px;
+  min-width: 16px;
+  font-size: 9px;
+  line-height: 1;
+  opacity: .72;
+  border-left: 1px solid color-mix(in srgb, var(--t-ffffff) 14%, transparent);
+}
+.selection-action-row .split-action > .split-caret:hover { opacity: 1; }
+
+/* 展开色板时箭头高亮，让"现在是打开状态"一眼可见 */
+.selection-action-row .split-action > .split-caret[aria-expanded="true"] {
+  opacity: 1;
+  background: color-mix(in srgb, var(--t-ffffff) 12%, transparent);
+}
+
 .plugin-actions { display: contents; }
 /* 插件弹窗：与 Reader 同源，但插件页拿不到 token，只是一块只读静态页 */
 .plugin-dialog {
@@ -293,6 +407,49 @@ button, label { -webkit-tap-highlight-color: transparent; }
   width: auto; min-width: 30px; height: 30px; margin-left: 4px;
   padding: 0 10px; white-space: nowrap; font-size: 11px; font-weight: 750;
 }
+
+/* 「卡片导图」已移到工具栏上（问 AI 右侧），不再是菜单项，
+   需要一套和工具栏其它文字按钮一致的外观。
+   flex: none 保证窗口变窄时它不被压窄（项目全局 UI 约定）。 */
+/*
+  工具栏里的文字按钮：卡片导图 / 笔记。
+  两者外观共用同一条规则，改动时只改这一处，保证并排看不会一高一矮。
+
+  笔记按钮原来是纯图标（带 marks-toggle 类），会被
+    #reader .toolbar :is(.icon-button,.marks-toggle) { width:32px; ... }
+  压成 32px 方块。现在去掉那个类、改用下面的文字样式（2026-12-11 用户要求）。
+*/
+#reader .toolbar .reader-controls > :is(.cardmap-menu-entry, .toolbar-text-button) {
+  /*
+    字号 / 内边距 / 高度必须和工具栏其它文字按钮（框选、文本框、区域高亮）一致，
+    否则并排看会明显"一档灰、一档小、字距更松"（用户 2026-12-11 反馈）。
+
+    原值 11.5px + padding 0 9px + height 26px 是照早先的顶栏规格写的，
+    但 site-ui 统一后工具栏文字按钮已经是 12px / 0 6px / 32px，
+    这两类按钮现在放在同一行，必须对齐到同一套。
+
+    颜色不在这里写死，交给 site-ui 的 #reader .toolbar button 规则，
+    免得两处各调一档又对不上。
+  */
+  width: auto; height: 32px; min-height: 32px; margin-left: 0;
+  padding: 0 6px;
+  background: transparent;
+  border: 1px solid transparent; border-radius: var(--obs-radius-sm, 6px);
+  font: 400 12px var(--font-ui);
+  white-space: nowrap; cursor: pointer;
+  flex: none;
+}
+#reader .toolbar .reader-controls > :is(.cardmap-menu-entry, .toolbar-text-button):hover {
+  background: var(--t-e3e8df); color: var(--t-202820);
+}
+/* 去掉这组按钮原本带的 margin-left: 2px，避免和相邻按钮的间距不均 */
+#reader .toolbar .reader-controls > :is(.cardmap-menu-entry, .toolbar-text-button) { margin-left: 0; }
+/* 打开状态要能看出"这个面板正开着" */
+#reader .toolbar .reader-controls > .toolbar-text-button[aria-expanded="true"] {
+  background: var(--t-e3e8df);
+  border-color: var(--t-94a694);
+  color: var(--t-304d3e);
+}
 .selection-action-row button, .note-editor button {
   padding: 7px 9px; cursor: pointer; color: var(--t-eee9df); background: transparent;
   border: 0; border-radius: 5px; font-size: 11px; font-weight: 750; white-space: nowrap;
@@ -337,39 +494,188 @@ button, label { -webkit-tap-highlight-color: transparent; }
 .note-editor { display: flex; gap: 5px; margin-top: 7px; padding-top: 7px; border-top: 1px solid color-mix(in srgb, var(--t-ffffff) 10%, transparent); }
 .note-editor input { width: 230px; min-width: 0; padding: 7px 8px; border: 0; border-radius: 5px; font-size: 11px; }
 .note-editor button { color: var(--t-332b1d); background: var(--t-e4bd69); }
+/*
+  右侧面板标签列（抽屉式）。
+
+  2026-12-11 两次修正：
+  1) 这套样式原先只存在于本地工作树、从未进过 git，某次改动后整块丢失 ——
+     没了 position:fixed，rail 就成了 .reader（display:grid）的普通子元素，
+     被自动排进最后一行，四个按钮横在窗口底部。
+  2) 补回时先做成了"贴右边缘的实心窄条"，与用户的原效果不符。按原图重做：
+     一个**圆角胶囊容器**、离右边缘留一点缝、里面每格是"图标 + 竖排文字"、
+     格与格之间有发丝线分隔。
+*/
+:root, #reader { --panel-rail-w: 34px; }
+.panel-rail {
+  position: fixed; z-index: 7;
+  /* 与面板同一条基线：菜单栏 32 + 工具栏 42 + 8 空隙 */
+  top: 82px;
+  /* 不贴死右边缘，留 6px 缝隙，露出圆角胶囊的轮廓 */
+  right: 6px;
+  width: var(--panel-rail-w, 34px);
+  max-height: calc(100% - 96px);
+  display: flex; flex-direction: column; align-items: stretch; gap: 0;
+  padding: 5px 0; overflow: auto;
+  /* 胶囊本体：半透明深色玻璃 + 圆角 + 细边。
+     这里用固定色值而不是 --t-* 变量 —— 原效果就是深色胶囊（深浅主题都成立），
+     而且 --t-2a2a2a 这类十六进制名在 site-ui.css 里并不存在，
+     写变量会让 color-mix 失效、背景变全透明（实测踩过）。 */
+  background: rgb(32 32 32 / 88%);
+  border: 1px solid rgb(255 255 255 / 12%);
+  border-radius: 11px;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 22%);
+  /* 容器本身不吃点击（只有按钮吃），避免挡住 PDF 右缘的滚动条 */
+  pointer-events: none;
+  scrollbar-width: none;
+}
+.panel-rail::-webkit-scrollbar { width: 0; height: 0; }
+/*
+  单个标签：一格 = 图标在上 + 竖排文字在下。
+  与胶囊同色（透明），只靠分隔线区分，视觉上是一整块而不是四张卡片。
+*/
+.panel-rail-tab {
+  pointer-events: auto;
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  width: 100%; padding: 9px 0; cursor: pointer;
+  color: rgb(220 221 222 / 82%);
+  background: transparent;
+  border: 0;
+  /* screens.css 有一条 ID 级 `#reader :is(button,...) { border-radius: 2px }`，
+     单类压不住；标签本身要直角（圆角只在最外层胶囊上），所以 !important */
+  border-radius: 0 !important;
+  font: 500 10px/1 var(--font-ui);
+  transition: background .12s ease, color .12s ease;
+}
+/* 标签之间一条发丝线（首尾两格不加，避免与胶囊边框重叠成双线） */
+.panel-rail-tab + .panel-rail-tab {
+  border-top: 1px solid rgb(255 255 255 / 10%);
+}
+.panel-rail-icon { font-size: 13px; line-height: 1; opacity: .85; }
+/* 文字竖排：每个字占一行，从上往下读 —— 原效果的关键特征 */
+.panel-rail-label {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  letter-spacing: .08em;
+  line-height: 1.1;
+}
+/* hover / 选中态：都要比 screens.css 的 #reader :is(button):hover 更具体，
+   否则底色会被那条绿灰规则盖掉（表现为"点了没反应"）。 */
+#reader .panel-rail .panel-rail-tab:hover {
+  color: #fff; background: rgb(255 255 255 / 9%);
+}
+#reader .panel-rail .panel-rail-tab:focus-visible { outline: 2px solid rgb(140 200 150 / 80%); outline-offset: -3px; }
+/* 当前打开的那个面板：亮一点 + 底色加深。
+   app.js 的 syncPanelTabs() 同时维护 is-active 类和 aria-pressed，
+   两个选择器都写上，谁先渲染都不会漏。 */
+#reader .panel-rail .panel-rail-tab.is-active,
+#reader .panel-rail .panel-rail-tab[aria-pressed="true"],
+#reader .panel-rail .panel-rail-tab.is-active:hover,
+#reader .panel-rail .panel-rail-tab[aria-pressed="true"]:hover {
+  color: #fff; background: rgb(255 255 255 / 15%);
+}
+/* 窄屏（放不下 PDF + 面板列）时收得更窄，仍保留竖排文字 */
+@media (max-width: 900px) {
+  #reader { --panel-rail-w: 24px; }
+  .panel-rail-tab { padding: 7px 0; }
+  .panel-rail-icon { font-size: 11px; }
+  .panel-rail-label { font-size: 9px; }
+}
 .marks-panel, .search-panel, .knowledge-panel {
-  z-index: 6; position: fixed; top: 78px; right: 14px; width: min(320px, calc(100% - 28px));
-  max-height: calc(100% - 94px); overflow: auto; padding: 13px; background: color-mix(in srgb, var(--t-faf8f2) 98%, transparent);
+  /* top 82 = 菜单栏 32 + 工具栏 42 + 8 空隙；max-height 留出上下边距，
+     避免高 DPI 下面板被窗口下沿裁掉（项目全局 UI 约定）。 */
+  /* 抽屉式：同一时刻只开一个面板，所以都贴同一个位置。
+     左侧留出 panel-rail 标签列的宽度（--panel-rail-w）。 */
+  z-index: 6; position: fixed; top: 82px;
+  right: calc(var(--panel-rail-w, 0px) + 14px);
+  width: min(320px, calc(100% - var(--panel-rail-w, 0px) - 28px));
+  max-height: calc(100% - 96px); overflow: auto; padding: 13px; background: color-mix(in srgb, var(--t-faf8f2) 98%, transparent);
   border: 1px solid var(--t-cdc5b4); border-radius: 10px; box-shadow: 0 10px 32px rgb(52 46 34 / 22%);
 }
 /* Directory: a native navigator pane synced with the reading position. It never
    overlays the PDF — margin mode borrows the idle left canvas, split mode narrows
    the stage without resizing pages, navigation mode temporarily replaces the view. */
 .outline-panel {
-  z-index: 5; position: absolute; top: 68px; left: 0; bottom: 0;
+  /* 浮动形态（窄屏 / 非分栏）：盖在阅读区上，从工具栏下方开始。
+     顶栏拆成菜单栏 32 + 工具栏 42 后，起始位置是 74px；
+     写死 68 会让面板压住工具栏下沿，看起来像"工具栏变色"。 */
+  z-index: 5; position: absolute; top: 74px; left: 0; bottom: 0;
   width: var(--left-pane-width, 304px); display: flex; flex-direction: column; min-height: 0;
   background: var(--t-faf8f1); border-right: 1px solid var(--t-d6cfbf);
 }
 #outline-panel { width: 304px; border-right: 0; }
-.reader.directory-split { grid-template-columns: 304px minmax(0, 1fr); }
+/*
+  目录：分栏 → 左侧浮层（2026-12-10 用户要求）
+
+  原来 split 模式真的把 grid 切成 304px + 1fr 两列，PDF 被挤窄并重排——
+  和之前问 AI 停靠的问题一模一样。
+
+  现在改成和「全书批注」左右对称的浮层：
+    · 固定贴左、从工具栏下方到底部
+    · 浮在 PDF 之上，阅读区宽度完全不变
+    · 左边一小部分 PDF 会被盖住（和右侧 AI/批注盖住右边是对称的）
+
+  注意：grid-template-columns 不能再动，恢复单列；
+  viewer 也不再需要占第 2 列。
+*/
+.reader.directory-split { grid-template-columns: minmax(0, 1fr); }
+
 .reader.directory-split .outline-panel {
-  position: relative; z-index: auto; top: auto; bottom: auto;
-  grid-column: 1; grid-row: 2; margin-right: 0;
+  position: fixed;
+  z-index: 7;                 /* 与批注/问 AI 浮层同级 */
+  top: 82px;                  /* 两层顶栏 32+42，再留 8px 空隙 */
+  left: 14px;                 /* 左侧不贴边，留出呼吸空间 */
+  right: auto;
+  bottom: 14px;
+  width: min(320px, calc(100% - 28px));
+  height: auto;
+  max-height: none;
+  grid-column: auto;
+  grid-row: auto;
+  margin: 0;
+  /*
+    外观完全对齐「全书批注」（.marks-panel 那一组）：
+    同一个底色令牌、同一档边框和阴影，只是阴影方向翻到右边。
+    这样左右两个浮层看起来是一套东西，而不是两个不同软件的窗口。
+  */
+  /*
+    底色/边框直接照抄 .marks-panel（全书批注）的写法，包括那条 color-mix。
+    批注面板实际渲染出的底是 #f8f9fa（--t-faf8f2 经 site-ui 映射后再 98% 混合），
+    如果这里改用 --ui-surface（#ffffff）会比右边亮一档，并排看就是两个色块。
+  */
+  background: color-mix(in srgb, var(--t-faf8f2) 98%, transparent);
+  border: 1px solid var(--t-cdc5b4);
+  /* 圆角跟批注面板走：site-ui 把它统一成 --obs-radius-lg（12px），
+     写成 10px 会和右边差一档，并排看得出不齐。 */
+  border-radius: var(--obs-radius-lg, 12px);
+  box-shadow: 0 10px 32px rgb(0 0 0 / 14%);
+  min-height: 0;
+  overflow: hidden;
 }
-.reader.directory-split .viewer { grid-column: 2; }
+
+html[data-theme="dark"] .reader.directory-split .outline-panel {
+  box-shadow: 0 10px 32px rgb(0 0 0 / 45%);
+}
+
+/* PDF 不再被挤：viewer 恒占整列，页面居中规则保持原样 */
+.reader.directory-split .viewer { grid-column: 1; }
 .reader.directory-split .page { margin-left: auto !important; margin-right: auto !important; }
+/*
+  目录变浮层后，这些"目录 + AI 停靠"的多列组合规则全部失效了
+  （目录不再占列，只剩 AI 可能占一列）。
+
+  保留 AI 停靠时的两列布局即可；目录浮在左边，不影响 grid。
+*/
 .reader.directory-split.assistant-dock-open:not(.assistant-expanded) {
-  grid-template-columns: 304px minmax(0, 1fr) var(--assistant-dock-width, 410px);
+  grid-template-columns: minmax(0, 1fr) var(--assistant-dock-width, 410px);
 }
-.reader.directory-split.assistant-dock-open:not(.assistant-expanded) .assistant-panel:not(.assistant-overlay-open) { grid-column: 3; }
-/* 目录分栏 + 问 AI 停靠左侧：AI 第 1 列、目录第 2 列、阅读区第 3 列。 */
+.reader.directory-split.assistant-dock-open:not(.assistant-expanded) .assistant-panel:not(.assistant-overlay-open) { grid-column: 2; }
+/* AI 停靠左侧：AI 第 1 列、阅读区第 2 列；目录仍是浮层，压在阅读区上面 */
 .reader.directory-split.assistant-dock-open.assistant-dock-left:not(.assistant-expanded) {
-  grid-template-columns: var(--assistant-dock-width, 410px) 304px minmax(0, 1fr);
+  grid-template-columns: var(--assistant-dock-width, 410px) minmax(0, 1fr);
 }
-.reader.directory-split.assistant-dock-open.assistant-dock-left:not(.assistant-expanded) .outline-panel { grid-column: 2; }
-.reader.directory-split.assistant-dock-open.assistant-dock-left:not(.assistant-expanded) .viewer { grid-column: 3; }
+.reader.directory-split.assistant-dock-open.assistant-dock-left:not(.assistant-expanded) .viewer { grid-column: 2; }
 .reader.directory-split.assistant-dock-open.assistant-dock-left:not(.assistant-expanded) .assistant-panel:not(.assistant-overlay-open) { grid-column: 1; }
-.reader.directory-split.guide-open { grid-template-columns: 304px minmax(0, 1fr) var(--guide-width, 410px); }
+.reader.directory-split.guide-open { grid-template-columns: minmax(0, 1fr) var(--guide-width, 410px); }
 .reader.directory-split.guide-open .guide-panel { grid-column: 3; }
 .reader.directory-nav .viewer { visibility: hidden; }
 .outline-heading {
@@ -424,6 +730,37 @@ button, label { -webkit-tap-highlight-color: transparent; }
 .outline-row:hover .outline-fold, .outline-fold:focus { opacity: 1; }
 #reader .outline-fold:hover { color: var(--t-4f6051); background: transparent; }
 .outline-fold:focus-visible { outline: 2px solid var(--t-426b56); outline-offset: 1px; }
+
+/*
+  当前阅读路径上的节点：能看见「收起」但点不动（2026-12-10）。
+
+  这种节点保留按钮文字，但用弱化观感和 not-allowed 光标表明它不可用，
+  再配 title 说明原因。点击时播一次短促抖动 —— 让"点了但被拒绝"
+  这件事有反馈，而不是静默无响应（那会让人以为界面坏了）。
+*/
+.outline-fold.is-locked {
+  cursor: not-allowed;
+  opacity: .45;
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+}
+/* 锁定态在 hover 时也要显出来，不能因为 .outline-row:hover 的透明度规则被"点亮" */
+.outline-row:hover .outline-fold.is-locked { opacity: .55; }
+
+.outline-fold.is-refused {
+  animation: outline-fold-refuse .4s cubic-bezier(.36, .07, .19, .97) both;
+}
+@keyframes outline-fold-refuse {
+  0%, 100% { transform: translateX(0); }
+  18% { transform: translateX(-3px); }
+  38% { transform: translateX(3px); }
+  58% { transform: translateX(-2px); }
+  78% { transform: translateX(2px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .outline-fold.is-refused { animation: none; }
+}
 @media (prefers-reduced-motion: reduce) { .outline-target, .outline-fold { transition: none; } }
 .outline-other-group { margin-top: 10px !important; padding-top: 4px; }
 .outline-other-toggle {
@@ -438,7 +775,7 @@ button, label { -webkit-tap-highlight-color: transparent; }
 .search-panel { width: min(390px, calc(100% - 28px)); }
 .knowledge-panel { width: min(440px, calc(100% - 28px)); }
 .reader.guide-open { grid-template-columns: minmax(0, 1fr) var(--guide-width, 410px); }
-.guide-panel { position: relative; z-index: 24; grid-column: 2; grid-row: 2;
+.guide-panel { position: relative; z-index: 24; grid-column: 2; grid-row: 3;
   width: var(--guide-width, 410px); display: flex; flex-direction: column; min-width: 0; min-height: 0;
   background: var(--t-fafbf6); border-left: 1px solid var(--t-d7e0d8); }
 .guide-heading { display: flex; align-items: center; gap: 10px; padding: 12px 12px 8px; }
@@ -570,8 +907,10 @@ button, label { -webkit-tap-highlight-color: transparent; }
 .marks-empty { margin: 16px 2px 3px; color: var(--t-898277); font: 12px var(--font-ui); }
 /* ---------- 笔记浮层弹窗：自由拖动 / 缩放 / 可置顶，盖在阅读内容之上 ---------- */
 .notes-panel {
-  position: fixed; z-index: 7;
-  top: 84px; right: 28px; width: 620px; height: 640px; min-width: 320px; min-height: 300px;
+  position: fixed; z-index: var(--panel-z, 7);
+  top: 84px;
+  right: calc(var(--panel-rail-w, 0px) + 14px);
+  width: 620px; height: 640px; min-width: 320px; min-height: 300px;
   display: flex; flex-direction: column; min-height: 0; overflow: visible;
   background: color-mix(in srgb, var(--t-faf8f2) 99%, transparent);
   border: 1px solid var(--t-c9c1b1); border-radius: 12px;
@@ -595,10 +934,8 @@ button, label { -webkit-tap-highlight-color: transparent; }
 }
 .notes-panel-tools button:hover { color: var(--t-2b2a24); background: var(--t-ece7db); }
 .notes-pin[aria-pressed="true"] { color: var(--t-8a6420); background: var(--t-f3e8cf); }
-.notes-panel-hint {
-  flex: none; margin: 0; padding: 6px 14px 7px; color: var(--t-8b8477); font-size: 10.5px;
-  border-bottom: 1px solid var(--t-efeadf);
-}
+/* 笔记浮层里原来有一行操作提示（拖动标题栏…），已按用户要求删除，
+   腾出的高度全部给编辑区。 */
 .notes-frame { flex: 1; width: 100%; min-height: 0; background: var(--t-faf8f2); border: 0; border-radius: 0 0 12px 12px; }
 
 /* 缩放手柄：四边 + 四角，视觉上透明但热区够大 */
@@ -620,7 +957,7 @@ button, label { -webkit-tap-highlight-color: transparent; }
   box-shadow: -10px 0 32px rgb(52 46 34 / 18%);
 }
 .reader.assistant-dock-open:not(.assistant-expanded) .assistant-panel:not(.assistant-overlay-open) {
-  position: relative; inset: auto; grid-column: 2; grid-row: 2;
+  position: relative; inset: auto; grid-column: 2; grid-row: 3;
   width: var(--assistant-dock-width, 410px); min-width: 0; min-height: 0;
 }
 .reader:is(.assistant-dock-open:not(.assistant-expanded), .guide-open) .page {
@@ -1017,6 +1354,28 @@ button, label { -webkit-tap-highlight-color: transparent; }
 .annotation-region.annotation-style-blue { background: color-mix(in srgb, var(--t-529ce6) 18%, transparent); border-color: color-mix(in srgb, var(--t-2b68a9) 45%, transparent); }
 .annotation-region.annotation-style-red { background: color-mix(in srgb, var(--t-e2635a) 18%, transparent); border-color: color-mix(in srgb, var(--t-b03a33) 45%, transparent); }
 .annotation-region.annotation-style-purple { background: color-mix(in srgb, var(--t-a07ad6) 18%, transparent); border-color: color-mix(in srgb, var(--t-7452a8) 45%, transparent); }
+/* 区域高亮的操作角标（2026-12-11）：区域本体 pointer-events:none 保证还能选字，
+   所以在右上角单独放一个可点的小按钮，点了弹改色/删除面板。 */
+.annotation-region-handle {
+  position: absolute; z-index: 3;
+  width: 18px; height: 18px; padding: 0; line-height: 1;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; pointer-events: auto;
+  color: var(--t-f7f4ec); background: color-mix(in srgb, var(--t-6f5aa0) 88%, transparent);
+  border: 1px solid var(--t-f8f6f0); border-radius: 50%;
+  box-shadow: 0 1px 4px rgb(38 32 20 / 28%);
+  font: 700 11px/1 var(--font-ui); letter-spacing: -1px;
+  /*
+    默认半透明可见（2026-12-11）：
+    一开始做成 opacity:0、hover 页面才显形，结果用户根本不知道有这个按钮。
+    改成常驻淡显，悬停变实，既不抢视线又能被发现。
+  */
+  opacity: .55; transition: opacity .12s ease;
+}
+.annotation-region-handle:hover, .annotation-region-handle:focus-visible { opacity: 1; }
+.annotation-region-handle:hover, .annotation-region-handle:focus-visible {
+  background: var(--t-5a478a); outline: 2px solid var(--t-6c8c71); outline-offset: 1px;
+}
 .annotation-box {
   position: absolute; overflow: hidden; padding: 3px 4px; pointer-events: auto; cursor: move;
   color: var(--t-33302a); background: color-mix(in srgb, var(--t-fff9e2) 86%, transparent); border: 1px solid color-mix(in srgb, var(--t-aa7e13) 55%, transparent);
@@ -1104,8 +1463,22 @@ button, label { -webkit-tap-highlight-color: transparent; }
 .annotation-note-meta { margin: 10px 0 0; padding-top: 8px; color: var(--t-8b8478); border-top: 1px solid var(--t-e5dfd0); font-size: 10px; }
 
 /* ---- Book-wide annotation sidebar ---- */
-/* 全书批注面板固定在 PDF 左侧，避免和右侧 AI/标记面板抢占同一区域。 */
-.annotations-panel { z-index: 7; right: auto; left: 14px; }
+/*
+  全书批注面板从左侧改到右侧（用户 2026-12-10 指定），
+  与「检索」「AI」等其它浮层共用同一套外观：宽度、圆角、间距、阴影
+  全部继承 .marks-panel 的基类规则，这里只覆盖真正需要不同的部分。
+
+  top 跟着两层顶栏走：菜单栏 32 + 工具栏 42 = 74，再加 8px 空隙。
+  原来写的是 78px（对应旧的单层 68px 顶栏），
+  顶栏拆两层后会让面板压住工具栏下沿。
+*/
+.annotations-panel {
+  z-index: 7;
+  top: 82px;
+  right: calc(var(--panel-rail-w, 0px) + 14px); left: auto;
+  width: min(320px, calc(100% - var(--panel-rail-w, 0px) - 28px));
+  max-height: calc(100% - 96px);
+}
 .annotations-heading-actions { display: flex; align-items: center; gap: 4px; }
 .annotations-heading-actions button {
   padding: 3px 7px; cursor: pointer; color: var(--t-6c604c); background: var(--t-f4f0e7);
@@ -1126,6 +1499,12 @@ button, label { -webkit-tap-highlight-color: transparent; }
 .annotation-tool-colors input:checked + .style-swatch { outline: 2px solid var(--t-6c7d68); outline-offset: 1px; }
 .style-swatch.red { background: var(--t-ff0000); }
 .style-swatch.purple { background: var(--t-a07ad6); }
+/*
+  橙色 = 笔记高亮的固定色（用户 2026-12-10）。
+  这里必须写死 #ff9300，不能用 var(--t-*) —— 那套令牌会被 site-ui.css
+  按主题重映射（金色 #dcb26f 就被映射成了蓝/紫），写 var 圆点颜色会跑偏。
+*/
+.style-swatch.orange { background: #ff9300; }
 .annotation-tools-hint { margin: 6px 0 0; color: var(--t-8a8275); font-size: 10px; }
 .annotations-list { display: grid; gap: 8px; margin-top: 8px; }
 .annotation-page-heading { margin: 8px 0 0; color: var(--t-7b7365); font: 700 10px var(--font-ui); letter-spacing: .08em; }
@@ -1567,3 +1946,281 @@ dialog.plugin-dialog.panel-mode[data-cardmap-layout="dock-left"] .cardmap-dock-r
 }
 .settings-check input[type="range"] { flex: 1; min-width: 0; accent-color: var(--green); }
 .cardmap-width-value { min-width: 46px; text-align: right; font-size: 11px; color: var(--muted); }
+
+/* ===========================================================================
+   批注操作气泡 / 删除二次确认气泡
+   ---------------------------------------------------------------------------
+   外观对齐选区气泡（.selection-actions）：
+   深墨底 + 米白字 + 9px 圆角，视觉上和"选中文字弹出的那条"是一家人。
+   替代 window.confirm 与列表里点批注再翻列表的做法：气泡贴着点击处弹出。
+   · position: fixed + JS 算坐标（annotation-panel.js 的 placeBubble）
+   · 尺寸用 min()/max() 约束，窄窗口下不会被裁出屏幕
+   =========================================================================== */
+.annotation-bubble {
+  position: fixed; z-index: 75;
+  display: flex; flex-direction: column; gap: 2px;
+  min-width: 104px; max-width: min(300px, calc(100vw - 16px));
+  padding: 6px;
+  /*
+    颜色写死，不走 --t-* 变量。
+    原因：site-ui.css 里 --t-28312d 在 :root 是 #1d1e31（深），
+    在 html[data-theme="dark"] 里被反转成 #b6b6b6（灰），
+    --t-eee9df 同理。用变量的话，暗色主题下会变成"灰底深字"，
+    和选区气泡那种深底浅字完全不是一回事（实测确认过）。
+    这里固定成深墨底 + 米白字，两种主题下都一致。
+  */
+  color: #ececec;
+  background: #23262b;
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: 9px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 32%);
+  font: 12px/1.5 var(--font-ui);
+}
+
+/* ---- 操作气泡（改颜色 / 删除）---- */
+.annotation-bubble-menu { min-width: 96px; }
+
+.annotation-bubble-item {
+  display: block; width: 100%; text-align: left;
+  padding: 6px 11px;
+  background: transparent; border: 0; border-radius: 5px;
+  color: #ececec;
+  font: inherit; white-space: nowrap; cursor: pointer;
+}
+.annotation-bubble-item:hover {
+  background: rgb(255 255 255 / 12%);
+}
+
+/* ---- 「改颜色 ▾」拆分：文字是主操作，箭头展开选色板 ---- */
+.annotation-bubble-split {
+  display: flex; align-items: stretch;
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.annotation-bubble-split .annotation-bubble-item-main {
+  flex: 1 1 auto;
+  border-radius: 0;
+}
+
+.annotation-bubble-caret {
+  flex: none;
+  width: 22px;
+  padding: 0;
+  border-radius: 0;
+  font-size: 9px;
+  line-height: 1;
+  text-align: center;
+  opacity: .72;
+  border-left: 1px solid rgb(255 255 255 / 14%);
+}
+.annotation-bubble-caret:hover { opacity: 1; }
+.annotation-bubble-caret[aria-expanded="true"] {
+  opacity: 1;
+  background: rgb(255 255 255 / 12%);
+}
+
+/* ---- 选色板 ---- */
+.annotation-bubble-swatches {
+  display: flex; gap: 5px;
+  padding: 6px 7px 3px;
+  margin-top: 2px;
+  border-top: 1px solid rgb(255 255 255 / 10%);
+}
+
+.annotation-bubble-swatch {
+  width: 18px; height: 18px;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 22%);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+/*
+  色块自己写死颜色，不复用 .annotation-style-*：
+  那套规则作用在 #reader 里的批注元素上（还带 color-mix + 透明度），
+  气泡挂在 body 下取不到，而且色板要的是"实心色卡"，不是半透明高亮。
+  取值与 PDF 上批注的主色一致。
+*/
+.annotation-bubble-swatch.annotation-style-yellow { background: #e8b62c; }
+.annotation-bubble-swatch.annotation-style-green  { background: #4d9f63; }
+.annotation-bubble-swatch.annotation-style-blue   { background: #3f83c4; }
+.annotation-bubble-swatch.annotation-style-red    { background: #e2635a; }
+.annotation-bubble-swatch.annotation-style-purple { background: #a07ad6; }
+
+/* 当前正在用的颜色：加一圈白边提示 */
+.annotation-bubble-swatch.is-current {
+  box-shadow: 0 0 0 2px #ececec;
+}
+
+/* 删除：默认就带红，悬停更明显（危险动作要一眼认出来） */
+.annotation-bubble-item-danger { color: #ff8b81; }
+.annotation-bubble-item-danger:hover {
+  background: color-mix(in srgb, #ff6b5e 22%, transparent);
+  color: #ffb3ac;
+}
+
+/* ---- 确认气泡（删除前二次确认）---- */
+.annotation-bubble-confirm { gap: 9px; padding: 11px 12px; }
+
+.annotation-bubble-text {
+  margin: 0;
+  color: #ececec;
+  font: 12.5px/1.55 var(--font-ui);
+}
+
+.annotation-bubble-actions {
+  display: flex; justify-content: flex-end; gap: 7px;
+}
+
+.annotation-bubble-actions > button {
+  padding: 5px 11px;
+  border-radius: 5px;
+  font: 11.5px var(--font-ui);
+  white-space: nowrap; cursor: pointer;
+}
+
+/* 取消：低调的透明底 */
+.annotation-bubble-cancel {
+  color: #ececec;
+  background: rgb(255 255 255 / 10%);
+  border: 1px solid rgb(255 255 255 / 16%);
+}
+.annotation-bubble-cancel:hover {
+  background: rgb(255 255 255 / 18%);
+}
+
+/* 确认删除：实心红 */
+.annotation-bubble-danger {
+  color: #ffffff;
+  background: #c9403a;
+  border: 1px solid #c9403a;
+  font-weight: 600;
+}
+.annotation-bubble-danger:hover { background: #d94b44; }
+
+.annotation-bubble-primary {
+  color: #ffffff;
+  background: var(--t-315c46);
+  border: 1px solid var(--t-315c46);
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------------------------------
+   可点击的批注框
+   ---------------------------------------------------------------------------
+   关键点：.annotation-layer / .annotation-quad / .annotation-underline
+   默认都是 pointer-events: none——整层是"画在 PDF 上面的装饰"，
+   点击要穿透到下面的文字层做选区。
+
+   所以光绑 click 监听是没用的，事件根本到不了元素
+   （这就是"点了没反应"的原因）。必须把具体色块单独打开 pointer-events。
+   --------------------------------------------------------------------------- */
+#reader .annotation-quad[data-quick-actions="true"],
+#reader .annotation-underline[data-quick-actions="true"] {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+#reader .annotation-quad[data-quick-actions="true"]:hover {
+  filter: brightness(0.94) saturate(1.15);
+}
+
+/*
+  下划线只有 2px 高，直接点几乎点不中。
+  用一个透明伪元素把命中区上下各撑 5px（总高约 12px），
+  视觉上仍是 2px 细线，但好点得多。
+*/
+#reader .annotation-underline[data-quick-actions="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0;
+  top: -5px; bottom: -5px;
+}
+#reader .annotation-underline[data-quick-actions="true"]:hover {
+  height: 3px;
+}
+
+/* ===========================================================================
+   卡片导图：悬浮弹窗形态对齐笔记面板（2026-12-11 用户要求）
+   ---------------------------------------------------------------------------
+   原来默认是 dock-right，会把 #reader 收窄一列给面板让位，PDF 被挤压重排。
+   现在默认 float，且外观统一到 .notes-panel 那一套：
+
+     尺寸     笔记 620×640            → 卡片导图同样 620×640
+     圆角     12px                    → 同
+     边框     --t-c9c1b1              → 同
+     底色     --t-faf8f2 99%          → 同
+     阴影     0 14px 44px             → 同
+     标题栏   浅色、14px 字、cursor:move → 同
+
+   停靠模式（dock-left/dock-right）的外观保持原样，不受这些规则影响。
+   =========================================================================== */
+
+dialog.plugin-dialog.panel-mode[data-cardmap-layout="float"] {
+  top: 84px;
+  right: calc(var(--panel-rail-w, 0px) + 28px);
+  width: 620px;
+  height: 640px;
+  min-width: 360px;
+  min-height: 300px;
+  max-width: calc(100vw - var(--panel-rail-w, 0px) - 56px);
+  max-height: calc(100vh - 108px);
+  border: 1px solid var(--t-c9c1b1);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--t-faf8f2) 99%, transparent);
+  box-shadow: 0 14px 44px rgb(52 46 34 / 22%);
+  overflow: hidden;
+  resize: both;
+}
+
+/* 置顶时加深阴影，和 .notes-panel.pinned 一致 */
+dialog.plugin-dialog.panel-mode[data-cardmap-layout="float"].is-pinned {
+  box-shadow: 0 18px 56px rgb(52 46 34 / 30%);
+}
+
+/*
+  悬浮态的标题栏：尺寸/内边距/可拖手势对齐笔记，
+  但**底色跟随内容深色**，不套笔记的浅色。
+
+  原因：插件内部（画布 + 工具条）是深色 #1e1e1e，
+  笔记那边是浅色编辑器。给卡片导图套浅色标题栏会变成
+  "浅条 + 深身"，中间像被切开；跟着深色反而整体是一块。
+  尺寸、圆角、阴影、拖拽手感这些"结构"仍然和笔记完全一致。
+*/
+dialog.plugin-dialog.panel-mode[data-cardmap-layout="float"] .plugin-dialog-bar {
+  height: auto;
+  padding: 8px 8px 8px 14px;
+  background: transparent;
+  border-bottom: 1px solid var(--ui-border);
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+}
+
+dialog.plugin-dialog.panel-mode[data-cardmap-layout="float"] .plugin-dialog-title {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+/* 关闭 / 置顶按钮：尺寸对齐笔记的 26×26 圆角按钮 */
+dialog.plugin-dialog.panel-mode[data-cardmap-layout="float"] .plugin-dialog-close {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+}
+
+dialog.plugin-dialog.panel-mode[data-cardmap-layout="float"] .cardmap-bar-tools button {
+  border-radius: 6px;
+}
+dialog.plugin-dialog.panel-mode[data-cardmap-layout="float"] .cardmap-bar-tools .cardmap-split[aria-pressed="true"] {
+  color: var(--ui-on-accent, #fff);
+  background: var(--ui-primary, #1976d2);
+}
+
+/* 面板本体撑满弹窗，内嵌 iframe 跟着走 */
+dialog.plugin-dialog.panel-mode[data-cardmap-layout="float"] .plugin-dialog-frame {
+  border-radius: 0 0 12px 12px;
+  background: var(--t-faf8f2);
+}

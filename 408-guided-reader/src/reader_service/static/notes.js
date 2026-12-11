@@ -2,8 +2,10 @@
 // （HttpOnly），同时接受 URL 上的 ?token=（Rust 开窗时带上），双保险。
 // 编辑器为 CodeMirror 6 源码模式 + 实时预览双栏（见 notes-editor.js / notes-render.js）。
 import { createNoteEditor } from "/notes-editor.js";
+import { openMermaidWizard } from "/notes-mermaid-wizard.js";
 import { renderPreview, renderMermaidBlocks, renderStats, toggleTaskInSource } from "/notes-render.js";
 import { filenameFromDisposition } from "/export-md.js";
+import { openContextMenu, closeContextMenu, confirmPopover } from "/notes-context-menu.js";
 import {
   CONTEXT_MESSAGE_TYPE,
   contextLabel,
@@ -200,6 +202,15 @@ try {
 el.toolbar.addEventListener("click", (event) => {
   const cmdButton = event.target.closest("[data-cmd]");
   if (cmdButton) {
+    // Mermaid 不走 insertBlock 的空白模板，改开图形向导：
+    // 不熟悉语法的用户填几个字段就能出图，语法由向导负责拼。
+    if (cmdButton.dataset.cmd === "mermaid") {
+      openMermaidWizard({
+        anchor: cmdButton,
+        insert: (code) => editor.commands.insertMermaidBlock?.(code),
+      });
+      return;
+    }
     editor.commands[cmdButton.dataset.cmd]?.();
     return;
   }
@@ -407,6 +418,32 @@ function renderList() {
 
       row.append(title, excerpt, meta);
       row.addEventListener("click", () => selectNote(note.id));
+
+      // 右键菜单：删除 / 导出（用户 2026-12-10 要求）
+      row.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        // 先高亮这一行，让用户看清操作对象
+        el.list.querySelectorAll(".note-row").forEach((r) => r.classList.remove("ctx-target"));
+        row.classList.add("ctx-target");
+        openContextMenu({
+          anchor: { x: event.clientX, y: event.clientY },
+          items: [
+            {
+              label: "导出为 Markdown",
+              run: () => { void exportNote(note); },
+            },
+            {
+              label: "删除",
+              danger: true,
+              run: () => {
+                // 确认框锚点用右键时的位置，和菜单出现在同一处
+                void deleteNote(note, { x: event.clientX, y: event.clientY });
+              },
+            },
+          ],
+        });
+      });
       el.list.append(row);
     }
   }
@@ -711,27 +748,60 @@ async function flush() {
 
 /* ------------------------------ 删除 / 导出 ------------------------------ */
 
-async function deleteCurrent() {
-  if (!state.current || !state.current.id) {
+/**
+ * 删除一篇笔记。
+ *
+ * @param {object|null} note 目标笔记；传 null 表示删「当前打开的这一篇」（底部按钮用）
+ * @param {{x:number,y:number}|null} anchor 鼠标位置，供确认框贴着弹出
+ *
+ * 改成参数化的原因：右键菜单要能删列表里的任意一篇，
+ * 而底部按钮只能删当前这篇。原实现绑死了 state.current。
+ */
+async function deleteNote(note = null, anchor = null) {
+  const target = note || state.current;
+  if (!target || !target.id) {
     showEmptyEditor();
     return;
   }
-  const title = el.title.value.trim() || state.current.title || "未命名笔记";
-  if (!window.confirm(`删除笔记「${title}」？此操作不可撤销。`)) return;
-  if (state.timer) {
+  const isCurrent = state.current && state.current.id === target.id;
+  const title = (isCurrent ? el.title.value.trim() : target.title) || target.title || "未命名笔记";
+
+  // 二次确认：跟随鼠标的 DOM 气泡，不用 window.confirm
+  // （后者是系统模态框，WebView2 里阻塞渲染，位置也固定在窗口中央）
+  const ok = await confirmPopover({
+    message: `删除笔记「${title}」？此操作不可撤销。`,
+    confirmLabel: "删除",
+    anchor,
+  });
+  if (!ok) return;
+
+  // 正在编辑这一篇：先撤掉待保存的定时器，避免删完又被写回去
+  if (isCurrent && state.timer) {
     clearTimeout(state.timer);
     state.timer = null;
+    state.dirty = false;
   }
-  state.dirty = false;
+
   try {
-    await api(`/api/notes/${state.current.id}`, { method: "DELETE" });
-    showEmptyEditor();
+    await api(`/api/notes/${target.id}`, { method: "DELETE" });
+    if (isCurrent) showEmptyEditor();
     await loadList();
     setBanner("已删除该笔记。", "ok");
     setTimeout(() => setBanner(""), 2600);
   } catch (error) {
     if (!state.unauthorized) setBanner(String(error.message || error));
   }
+}
+
+/** 底部「删除」按钮：删当前这篇，锚点取按钮中心。 */
+async function deleteCurrent(event) {
+  const anchor = event?.clientX
+    ? { x: event.clientX, y: event.clientY }
+    : (() => {
+        const rect = el.del?.getBoundingClientRect();
+        return rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null;
+      })();
+  await deleteNote(null, anchor);
 }
 
 async function downloadMarkdown(url, fallbackName) {
@@ -790,6 +860,17 @@ async function exportCurrent() {
   }
   if (!state.current || !state.current.id) return;
   await downloadMarkdown(`/api/notes/${state.current.id}/export`, `笔记_${todayStamp()}.md`);
+}
+
+/**
+ * 导出指定笔记（右键菜单用）。
+ * 和 exportCurrent 的区别：目标可以不是当前打开的那篇，
+ * 也不需要先保存——没打开过的笔记不存在未保存改动。
+ */
+async function exportNote(note) {
+  if (!note?.id) return;
+  const name = String(note.title || "笔记").replace(/[\\/:*?"<>|]/g, "_").slice(0, 60);
+  await downloadMarkdown(`/api/notes/${note.id}/export`, `${name}_${todayStamp()}.md`);
 }
 
 async function exportAll() {
