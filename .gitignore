@@ -49,3 +49,9 @@ test-results/
 app/src-tauri/binaries/
 # 旧仓库历史备份（本地保留）
 408-guided-reader/.git-backup-408/
+
+# 本地增量备份目录（每次改动前手动留档，不进仓库）
+_backup/
+
+# 一次性验证脚本
+_cmp.mjs
